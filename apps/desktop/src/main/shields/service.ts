@@ -48,7 +48,7 @@ import {
   type ShieldsStatus,
   type ShieldsWebRtc,
 } from "@pistachio/shell-contracts/shields";
-import { MAX_DOM_FEATURES, type ShieldsDomFeatures, type ShieldsFrameBootstrap } from "@pistachio/shell-contracts/shields-page";
+import { MAX_DOM_FEATURES, SHIELDS_STALE_CHANNEL, type ShieldsDomFeatures, type ShieldsFrameBootstrap } from "@pistachio/shell-contracts/shields-page";
 import { checksum, engineEnv } from "./compile";
 import type { CompileJob, CompileReply } from "./compile-worker";
 import { interstitialHtml, proceedHtml, type InterstitialPage } from "./interstitial";
@@ -208,8 +208,26 @@ export class ShieldsService {
       for (const contents of this.#contents.values()) this.#applyWebRtc(contents);
     }
     if (previous.enabled !== next.enabled) for (const session of this.#sessions) this.#wire(session);
+    if (previous.enabled !== next.enabled || previous.globalPrivacyControl !== next.globalPrivacyControl || previous.fingerprinting !== next.fingerprinting) this.#protectionsChanged();
     this.#notifyAll();
     this.#options.onStatusChanged?.();
+  }
+
+  /**
+   * What frameBootstrap answers changed for pages already open (a setting,
+   * an exception): each of their documents is told, so none hands the answer
+   * it was given down to a frame it makes from here on (the tab preload's
+   * `shields-inherit`) — that frame asks main, as every frame did before.
+   */
+  #protectionsChanged(): void {
+    for (const contents of this.#contents.values()) {
+      if (contents.isDestroyed()) continue;
+      try {
+        for (const frame of contents.mainFrame.framesInSubtree) frame.send(SHIELDS_STALE_CHANNEL);
+      } catch {
+        // A frame on its way out has no document left to tell.
+      }
+    }
   }
 
   /** Every open page's site controls show the settings and exceptions as they now are. */
@@ -672,6 +690,43 @@ export class ShieldsService {
     };
   }
 
+  /**
+   * Where a top-level GET of `url` would really go once Shields has had its
+   * say (#documentRedirect, without its counting or its state): past a bounce
+   * page to its destination, http:// upgraded — or null when Shields would
+   * stop it (a Security list). For warming a connection before the
+   * navigation (../navigation-warmup.ts): never to a host the page would not
+   * reach, nor to the bounce tracker in front of it.
+   */
+  navigationTarget(url: string): string | null {
+    const settings = this.#settings;
+    if (!settings.enabled || !/^https?:/.test(url) || this.#exceptionFor(url) !== null) return url;
+    let target = (settings.bounceTracking ? bounceDestination(url) : null) ?? url;
+    if (settings.https !== "off") {
+      const exempt = { has: (host: string) => this.#httpApproved.has(host) || (settings.https === "upgrade" && this.#httpFallbacks.has(host)) };
+      target = httpsUpgradeFor(target, exempt) ?? target;
+    }
+    if (this.#danger !== null) {
+      const host = hostnameOf(target);
+      if (host !== "" && !this.#allowedDanger.has(host) && this.#danger.match(shieldsRequest(target, target, "main_frame")).match) return null;
+    }
+    return target;
+  }
+
+  /**
+   * Whether a request to `origin` from a page at `topUrl` would be blocked —
+   * read as the origin's root, a script: the warm-up's check that it never
+   * opens a connection to a host the lists name (a filter written for paths
+   * alone is not caught, and then the origin is one the page did load).
+   */
+  blocksOrigin(origin: string, topUrl: string): boolean {
+    const settings = this.#settings;
+    if (!settings.enabled || settings.blocking === "off" || this.#engine === null || this.#exceptionFor(topUrl) !== null) return false;
+    const url = `${origin}/`;
+    const result = this.#engine.match(shieldsRequest(url, topUrl, "script"));
+    return result.match && result.filter !== undefined;
+  }
+
   /* ------------------------------ exceptions ------------------------------- */
 
   #exceptionFor(url: string): string | null {
@@ -695,6 +750,7 @@ export class ShieldsService {
       this.#sites.setSite(site, false);
     }
     for (const contents of this.#contents.values()) this.#applyWebRtc(contents);
+    this.#protectionsChanged();
     this.#notifyAll();
     this.#options.onStatusChanged?.();
   }

@@ -34,6 +34,7 @@ import {
   MAX_DOM_FEATURES,
   SHIELDS_COSMETICS_CHANNEL,
   SHIELDS_FRAME_CHANNEL,
+  SHIELDS_STALE_CHANNEL,
   type ShieldsDomFeatures,
   type ShieldsFrameBootstrap,
 } from "@pistachio/shell-contracts/shields-page";
@@ -60,6 +61,41 @@ const SCREEN_SHARE_STOP_CHANNEL = "pistachio:screen-share-stop";
 const TAB_ZOOM_CHANNEL = "pistachio:tab-zoom";
 const TAB_ZOOM_GET_CHANNEL = "pistachio:tab-zoom-get";
 
+// What main told this renderer before it ran a line (main/tab-preload-switches.ts): on
+// its command line, so reading it costs no round trip.
+const TAB_PRELOAD_SWITCH = "--pistachio-tab-preload=";
+const SWITCHES = new Set<string>((process.argv.find((arg) => arg.startsWith(TAB_PRELOAD_SWITCH)) ?? TAB_PRELOAD_SWITCH).slice(TAB_PRELOAD_SWITCH.length).split(","));
+
+// ── Probe (measurement only: PISTACHIO_TAB_PRELOAD_PROBE=probe) ────────────
+// Each step marked on the frame's own performance timeline (the page's, which
+// a harness reads from the page's world), and the steady-state work counted
+// and timed, dumped as a mark when the page dispatches "pistachio-probe-dump".
+// `no-<piece>` words leave a piece out. Off, all of it is a no-op.
+const PROBE = SWITCHES.has("probe");
+const probeMark: (name: string) => void = PROBE ? (name) => void performance.mark(name) : () => undefined;
+const probeSkip = (piece: string): boolean => PROBE && SWITCHES.has(`no-${piece}`);
+const probeStats: Record<string, number> = {};
+const probeCount = (key: string, amount = 1): void => {
+  if (PROBE) probeStats[key] = (probeStats[key] ?? 0) + amount;
+};
+/** `work`, its calls counted and timed under `key` while probing; itself otherwise. */
+function probeTimed<A extends unknown[], R>(key: string, work: (...args: A) => R): (...args: A) => R {
+  if (!PROBE) return work;
+  return (...args: A): R => {
+    const start = performance.now();
+    try {
+      return work(...args);
+    } finally {
+      probeCount(`${key}Calls`);
+      probeCount(`${key}Ms`, performance.now() - start);
+    }
+  };
+}
+if (PROBE) {
+  probeMark("pp:start");
+  window.addEventListener("pistachio-probe-dump", () => void performance.mark(`pp:stats:${JSON.stringify(probeStats)}`));
+}
+
 const DRAG_TOLERANCE = 4;
 /** Per kind (classes, ids, links) and page: past this, a page churning its DOM is asked about no more. */
 const MAX_SEEN_FEATURES = 50_000;
@@ -77,22 +113,36 @@ function startShields(): void {
   const web = location.protocol === "http:" || location.protocol === "https:";
   const made = location.protocol === "about:" || location.protocol === "blob:" || location.protocol === "data:";
   if (!web && !(made && window !== window.top)) return;
-  let boot: ShieldsFrameBootstrap | null;
-  try {
-    boot = ipcRenderer.sendSync(SHIELDS_FRAME_CHANNEL, location.href) as ShieldsFrameBootstrap | null;
-  } catch {
-    return;
+  let boot: ShieldsFrameBootstrap | null | undefined = made && SWITCHES.has("shields-inherit") ? inheritedShields() : undefined;
+  probeMark("pp:ipc0");
+  if (boot === undefined) {
+    try {
+      boot = ipcRenderer.sendSync(SHIELDS_FRAME_CHANNEL, location.href) as ShieldsFrameBootstrap | null;
+    } catch {
+      return;
+    }
   }
-  if (boot === null || typeof boot !== "object") return;
+  probeMark("pp:ipc1");
+  if (boot !== null && typeof boot !== "object") return;
+  // For the frames this document makes (inheritedShields) — until main says its answer would now be another (a
+  // setting or an exception changed while this document stayed open): from then on they ask main themselves.
+  const held = globalThis as unknown as Record<string, unknown>;
+  held[SHIELDS_HELD] = boot === null ? null : { protections: boot.protections };
+  if (boot === null) return;
+  ipcRenderer.once(SHIELDS_STALE_CHANNEL, () => {
+    held[SHIELDS_HELD] = undefined;
+  });
+  if (PROBE) probeMark(`pp:size:${boot.styles.length}:${boot.scripts.length}:${boot.scripts.reduce((sum, script) => sum + script.length, 0)}:${String(boot.watchDom)}`);
   const { protections } = boot;
-  if (protections.globalPrivacyControl || protections.fingerprinting !== "off") {
+  if ((protections.globalPrivacyControl || protections.fingerprinting !== "off") && !probeSkip("prot")) {
     try {
       contextBridge.executeInMainWorld({ func: installPageProtections, args: [protections] });
     } catch {
       // A page the protections cannot reach still loads.
     }
   }
-  for (const script of boot.scripts) {
+  probeMark("pp:prot");
+  for (const script of probeSkip("scriptlets") ? [] : boot.scripts) {
     try {
       // Each in a block of its own, as Ghostery's injector does: every
       // scriptlet carries its dependencies, and two that declare the same
@@ -103,8 +153,43 @@ function startShields(): void {
       // One broken scriptlet does not stop the rest.
     }
   }
-  if (boot.styles !== "") webFrame.insertCSS(boot.styles, { cssOrigin: "user" });
-  if (boot.watchDom) watchDomForHiding();
+  probeMark("pp:scr");
+  if (boot.styles !== "" && !probeSkip("css")) webFrame.insertCSS(boot.styles, { cssOrigin: "user" });
+  probeMark("pp:css");
+  if (boot.watchDom && !probeSkip("domwatch")) watchDomForHiding();
+}
+
+/**
+ * What this frame's preload got from main, on its own (isolated) world's
+ * global: the page's world never sees it.
+ */
+const SHIELDS_HELD = "__pistachioShieldsHeld";
+
+/**
+ * An about:, blob:, or srcdoc frame of its parent's origin gets what main
+ * would answer it without asking (`shields-inherit`): main answers such a
+ * frame the protections of the page it is in and nothing else, judged by
+ * the page's top frame — which the parent shares — so the parent's own
+ * answer, read from the parent's isolated world, is that answer. (This
+ * world's view of a same-origin window is that window's isolated world, the
+ * same one Electron runs every preload in; a page's world never sees it.)
+ * Undefined when the parent is of another origin (a data: frame always is),
+ * or has nothing to hand down: then main is asked, as before.
+ */
+function inheritedShields(): ShieldsFrameBootstrap | null | undefined {
+  try {
+    if (window.parent === window) return undefined;
+    const held = (window.parent as unknown as Record<string, unknown>)[SHIELDS_HELD] as { protections: ShieldsFrameBootstrap["protections"] } | null | undefined;
+    // (A parent main left alone hands nothing down: main is asked, as before — its answer for this frame is judged by
+    // the page's top frame and this frame's own address, and may be protections where the parent's was none.)
+    if (held === undefined || held === null) return undefined;
+    const { protections } = held;
+    if (typeof protections !== "object" || protections === null || typeof protections.seed !== "number") return undefined;
+    return { styles: "", scripts: [], watchDom: false, protections: { ...protections } };
+  } catch {
+    // Another origin's: not readable, so main is asked.
+    return undefined;
+  }
 }
 
 /**
@@ -112,24 +197,47 @@ function startShields(): void {
  * own DOM says which apply. Report what it has once it is parsed, and what
  * it grows after (batched like Ghostery's DOMMonitor: 25 ms, at most 1 s),
  * each class, id, and link once.
+ *
+ * Lean (`lean-dom-watch`, the default): an element whose class, id, or link
+ * changed is read alone — what lies under it was read when it came in, and
+ * is read again only if it comes in again or changes itself. Before, every
+ * such change walked the element's whole subtree, so a page toggling a class
+ * on its body or app root (as YouTube's does) walked the whole document each
+ * time. An added subtree inside another one added in the same batch is
+ * walked once, with the outer one.
  */
 function watchDomForHiding(): void {
+  const lean = SWITCHES.has("lean-dom-watch");
   const seen = { classes: new Set<string>(), ids: new Set<string>(), hrefs: new Set<string>() };
-  const report = (roots: Element[]): void => {
+  const report = probeTimed("domReport", (roots: Iterable<Element>, alone: Iterable<Element> = []): void => {
     const features: ShieldsDomFeatures = { classes: [], ids: [], hrefs: [] };
     const add = (set: Set<string>, list: string[], value: string | null): void => {
       if (value === null || value === "" || value.length > 1_000 || set.has(value) || set.size >= MAX_SEEN_FEATURES) return;
       set.add(value);
       list.push(value);
     };
+    const read = (element: Element): void => {
+      add(seen.ids, features.ids, element.getAttribute("id"));
+      for (const name of element.classList) add(seen.classes, features.classes, name);
+      add(seen.hrefs, features.hrefs, element.getAttribute("href"));
+    };
     for (const root of roots) {
       if (!root.isConnected) continue;
-      const elements = [root, ...root.querySelectorAll("[id],[class],[href]")];
-      for (const element of elements) {
-        add(seen.ids, features.ids, element.getAttribute("id"));
-        for (const name of element.classList) add(seen.classes, features.classes, name);
-        add(seen.hrefs, features.hrefs, element.getAttribute("href"));
+      if (lean) {
+        read(root);
+        const elements = root.querySelectorAll("[id],[class],[href]");
+        probeCount("domWalked", elements.length + 1);
+        for (const element of elements) read(element);
+        continue;
       }
+      const elements = [root, ...root.querySelectorAll("[id],[class],[href]")];
+      probeCount("domWalked", elements.length);
+      for (const element of elements) read(element);
+    }
+    for (const element of alone) {
+      if (!element.isConnected) continue;
+      probeCount("domWalked");
+      read(element);
     }
     // In batches main accepts: an element past the first batch's worth of
     // features is still asked about, not dropped.
@@ -140,17 +248,25 @@ function watchDomForHiding(): void {
         hrefs: features.hrefs.slice(start, start + MAX_DOM_FEATURES),
       };
       if (batch.classes.length + batch.ids.length + batch.hrefs.length === 0) break;
+      probeCount("domAsks");
+      probeCount("domFeatures", batch.classes.length + batch.ids.length + batch.hrefs.length);
       void ipcRenderer
         .invoke(SHIELDS_COSMETICS_CHANNEL, batch)
         .then((styles: unknown) => {
-          if (typeof styles === "string" && styles !== "") webFrame.insertCSS(styles, { cssOrigin: "user" });
+          if (typeof styles === "string" && styles !== "") {
+            probeCount("domCssInserts");
+            probeCount("domCssBytes", styles.length);
+            webFrame.insertCSS(styles, { cssOrigin: "user" });
+          }
         })
         .catch(() => undefined);
     }
-  };
+  });
   const start = (): void => {
     report([document.documentElement]);
     const pending = new Set<Element>();
+    // (Lean: elements whose own attributes changed, read alone.)
+    const changed = new Set<Element>();
     let soon: ReturnType<typeof setTimeout> | null = null;
     let late: ReturnType<typeof setTimeout> | null = null;
     const flush = (): void => {
@@ -158,33 +274,48 @@ function watchDomForHiding(): void {
       if (late !== null) clearTimeout(late);
       soon = null;
       late = null;
-      const roots = [...pending];
+      if (!lean) {
+        const roots = [...pending];
+        pending.clear();
+        report(roots);
+        return;
+      }
+      // A subtree inside another pending one is read with it.
+      const roots: Element[] = [];
+      for (const root of pending) {
+        let inside = false;
+        for (let up = root.parentElement; up !== null && !inside; up = up.parentElement) inside = pending.has(up);
+        if (!inside) roots.push(root);
+      }
+      const alone = [...changed].filter((element) => !pending.has(element));
       pending.clear();
-      report(roots);
+      changed.clear();
+      report(roots, alone);
     };
-    new MutationObserver((mutations) => {
+    new MutationObserver(probeTimed("domObserver", (mutations: MutationRecord[]) => {
       for (const mutation of mutations) {
         if (mutation.type === "attributes") {
-          if (mutation.target instanceof Element) pending.add(mutation.target);
+          if (mutation.target instanceof Element) (lean ? changed : pending).add(mutation.target);
           continue;
         }
         for (const node of mutation.addedNodes) if (node instanceof Element) pending.add(node);
       }
-      if (pending.size === 0) return;
-      if (pending.size > 512) {
+      if (pending.size + changed.size === 0) return;
+      if (pending.size + changed.size > 512) {
         flush();
         return;
       }
       if (soon !== null) clearTimeout(soon);
       soon = setTimeout(flush, 25);
       late ??= setTimeout(flush, 1_000);
-    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "id", "href"] });
+    })).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "id", "href"] });
   };
   if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", start, { once: true });
   else start();
 }
 
-startShields();
+if (!probeSkip("shields")) startShields();
+probeMark("pp:shields");
 
 // ── Default playback speed (Settings → General) ────────────────────────────
 // Every frame, not only the top one: a video embedded from another site
@@ -272,7 +403,8 @@ function startDefaultPlaybackRate(): void {
   window.addEventListener("durationchange", onMedia, true);
 }
 
-startDefaultPlaybackRate();
+if (!probeSkip("rate")) startDefaultPlaybackRate();
+probeMark("pp:rate");
 
 // ── An extension watching the page's input (docs/extensions.md §5 `input`) ──
 // What only the page knows of what the person does in it — the element a
@@ -469,13 +601,15 @@ function startExtensionInput(): void {
   });
 }
 
-startExtensionInput();
+if (!probeSkip("ext")) startExtensionInput();
+probeMark("pp:ext");
 
 // Everything below is the page's own preload — Glance, media, read aloud,
 // passkeys, screen sharing — and belongs to the top frame alone. Subframes
 // run this file too (nodeIntegrationInSubFrames, so that Shields and the
 // default playback speed above reach every frame) and stop here.
-if (window === window.top) startPagePreload();
+if (window === window.top && !probeSkip("page")) startPagePreload();
+probeMark("pp:end");
 
 function startPagePreload(): void {
 
@@ -1002,7 +1136,7 @@ function startPagePreload(): void {
     return JSON.stringify(rest);
   }
 
-  function sendMediaReport(): void {
+  const sendMediaReport = probeTimed("mediaReport", (): void => {
     reportTimer = null;
     const now = performance.now();
     lastReportAt = now;
@@ -1028,7 +1162,7 @@ function startPagePreload(): void {
     }
     lastSent = { key, position: report.position, at: now };
     ipcRenderer.send(MEDIA_REPORT_CHANNEL, report);
-  }
+  });
 
   function scheduleMediaReport(immediate = false): void {
     if (reportTimer !== null) window.clearTimeout(reportTimer);
@@ -1091,12 +1225,12 @@ function startPagePreload(): void {
     // ever spares the `timeupdate` reports between mutations. Paused media has
     // no poll, so a control appearing or being enabled is caught here or not
     // at all: the enablement attributes are observed alongside the tree.
-    new MutationObserver((records) => {
+    new MutationObserver(probeTimed("mediaObserver", (records: MutationRecord[]) => {
       const mediaKnown = engagedMedia.size > 0 || (lastSent !== null && lastSent !== undefined);
       if (!mediaKnown && !touchesMedia(records)) return;
       controlsCache = null;
       scheduleMediaReport();
-    }).observe(document.documentElement, {
+    })).observe(document.documentElement, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -1105,7 +1239,9 @@ function startPagePreload(): void {
     scheduleMediaReport(true);
   }
 
-  if (document.documentElement === null) {
+  if (probeSkip("media")) {
+    // Measurement only.
+  } else if (document.documentElement === null) {
     window.addEventListener("DOMContentLoaded", observeMediaTree, { once: true });
   } else {
     observeMediaTree();

@@ -1,0 +1,65 @@
+#!/bin/zsh
+# The queue behind bin/heavy (see that file for usage). First come, first served; two shared places; --solo runs alone.
+zmodload zsh/datetime
+P=${HEAVY_ROOT:-${0:A:h:h}}
+Q=$P/.heavy.queue; R=$P/.heavy.run; M=$P/.heavy.mutex
+mode=shared
+if [ "$1" = "--solo" ]; then mode=solo; shift; fi
+if [ $# -eq 0 ]; then echo "usage: heavy [--solo] <command...>" >&2; exit 64; fi
+mkdir -p $Q $R
+ticket=$(printf '%020.6f-%d' $EPOCHREALTIME $$)
+echo $mode > $Q/$ticket
+began=$EPOCHSECONDS
+running=0; locked=0
+
+unlock() { if [ $locked = 1 ]; then rmdir $M 2>/dev/null; locked=0; fi }
+lock() {
+  until mkdir $M 2>/dev/null; do
+    # A holder that died inside its few milliseconds of bookkeeping.
+    age=$(( EPOCHSECONDS - $(stat -f %m $M 2>/dev/null || echo $EPOCHSECONDS) ))
+    if [ $age -gt 20 ]; then rmdir $M 2>/dev/null; fi
+    sleep 0.2
+  done
+  locked=1
+}
+finish() {
+  unlock
+  rm -f $Q/$ticket
+  if [ $running = 1 ]; then
+    rm -f $R/$$
+    echo "$(date +%H:%M:%S) end   $mode pid $$ ran $(( EPOCHSECONDS - started ))s  ${PWD##*/worktrees/}" >> $P/.heavy.log
+  fi
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+while :; do
+  lock
+  # Whoever is gone leaves no place taken and no ticket behind.
+  for f in $R/*(N); do kill -0 ${f:t} 2>/dev/null || rm -f $f; done
+  for f in $Q/*(N); do kill -0 ${${f:t}##*-} 2>/dev/null || rm -f $f; done
+  n=0; solo=0
+  for f in $R/*(N); do n=$((n+1)); [ "$(cat $f 2>/dev/null)" = solo ] && solo=1; done
+  first=$(ls $Q | sort | head -1)
+  go=0
+  if [ "$first" = "$ticket" ]; then
+    if [ $mode = solo ]; then [ $n -eq 0 ] && go=1
+    else [ $solo -eq 0 ] && [ $n -lt 2 ] && go=1
+    fi
+  fi
+  if [ $go = 1 ]; then
+    echo $mode > $R/$$; rm -f $Q/$ticket; running=1; started=$EPOCHSECONDS
+    unlock
+    break
+  fi
+  unlock
+  if [ $(( EPOCHSECONDS - began )) -ge 5400 ]; then echo "heavy: gave up after 90 minutes in the queue" >&2; exit 75; fi
+  sleep 1.5
+done
+
+waited=$(( started - began ))
+echo "$(date +%H:%M:%S) start $mode pid $$ waited ${waited}s  ${PWD##*/worktrees/}  $*" | cut -c1-220 >> $P/.heavy.log
+[ $waited -gt 20 ] && echo "heavy: waited ${waited}s for a $mode turn" >&2
+free=$(df -m /System/Volumes/Data | awk 'NR==2 {print $4}')
+if [ "$free" -lt 1200 ]; then echo "heavy: only ${free} MB free on disk — refusing to start; clean up your own temp profiles and report" >&2; exit 76; fi
+"$@"

@@ -51,7 +51,8 @@ export type ShortcutActionId =
   | "goToSpace5"
   | "goToSpace6"
   | "goToSpace7"
-  | "goToSpace8";
+  | "goToSpace8"
+  | "toggleNub";
 
 export type ShortcutSettings = Record<ShortcutActionId, string | null>;
 export type ShortcutPlatform = "darwin" | "other";
@@ -148,6 +149,8 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: "goToSpace8", group: "Spaces", label: "Go to space 8", surfaces: ["native"] },
   // The Ledge (docs/extensions.md §2): the keyboard on the extensions strip at the card's foot. Last: appended after the rest.
   { id: "focusLedge", group: "Window", label: "Go to the Ledge", note: "The keyboard on the extensions at the foot of the sidebar: ←/→ walk, ↵ runs, 1–9 run the nth, ⎋ gives it back.", surfaces: ["native"] },
+  // The desk's nub tucked into its corner and back (docs/desk-agent.md §1): the Mac's, whose desk it is. Last: appended after the rest.
+  { id: "toggleNub", group: "Agent", label: "Hide or show the nub", note: "Tucks the agent's button into the desk's corner, so the page under it can be reached; again brings it back. ⌘I still opens the chat.", surfaces: ["native"] },
 ];
 
 export const SHORTCUT_ACTION_IDS = SHORTCUT_DEFINITIONS.map((definition) => definition.id) as readonly ShortcutActionId[];
@@ -228,6 +231,9 @@ export const DEFAULT_SHORTCUTS: ShortcutSettings = {
   goToSpace6: "Mod+7",
   goToSpace7: "Mod+8",
   goToSpace8: "Mod+9",
+  // Option alone, as ⌥L: Space with Option composes a no-break space, never plain ASCII, so it is no one's typing
+  // (shortcutFromEvent).
+  toggleNub: "Alt+Space",
 };
 
 const NAMED_KEYS = new Set([

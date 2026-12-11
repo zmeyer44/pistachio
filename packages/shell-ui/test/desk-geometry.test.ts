@@ -471,6 +471,14 @@ describe("variants", () => {
     });
   });
 
+  it("grabs with Shift and Option together unless told otherwise, and reads a stored Shift alone as that", () => {
+    expect(DEFAULT_DESK_VARIANTS.grab).toBe("shift-alt");
+    // (Shift alone was the default until 2026-11-24, written by every save: no choice any more.)
+    expect(sanitizeVariants({ grab: "shift" }).grab).toBe("shift-alt");
+    expect(readPersistedDesk(JSON.stringify({ variants: { ...DEFAULT_DESK_VARIANTS, grab: "shift" } })).variants.grab).toBe("shift-alt");
+    for (const chosen of ["alt", "meta", "off"] as const) expect(sanitizeVariants({ grab: chosen }).grab).toBe(chosen);
+  });
+
   it("reads a desk saved when a window's frame was a choice, its frame and version let go", () => {
     const read = readPersistedDesk(JSON.stringify({ version: 2, variants: { chrome: "bar", grab: "alt" } }));
     expect(read.variants).toEqual({ ...DEFAULT_DESK_VARIANTS, grab: "alt" });

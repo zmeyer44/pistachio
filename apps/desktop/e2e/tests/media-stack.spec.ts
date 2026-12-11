@@ -1466,3 +1466,50 @@ async function callPageCleanup(app: ElectronApplication): Promise<void> {
     })
     .catch(() => undefined);
 }
+
+// A page that goes while it plays falls silent on its way out, when its view has already let go of it: main once asked
+// that view's page whether it was muted, and threw. What main throws that nobody called for is a dialog in the app
+// ("Uncaught Exception") — on every quit with something playing — so here it is kept and read. Both ways a playing
+// page goes without its tab being closed first: the page closing itself, and the window closing (which takes its pages
+// with it, BrowserController.shutdown).
+test("a page that goes while it plays — closing itself, or with its window — leaves main nothing to throw", { tag: ["@media"] }, async () => {
+  const { app } = await launchApp({ name: "media-close" });
+  try {
+    const shell = await shellPage(app);
+    await shell.waitForLoadState("domcontentloaded");
+    await app.evaluate(() => {
+      const thrown: string[] = [];
+      (globalThis as unknown as { thrownInMain: string[] }).thrownInMain = thrown;
+      process.on("uncaughtException", (error) => thrown.push(error.stack ?? String(error)));
+    });
+    const thrownInMain = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { thrownInMain: string[] }).thrownInMain);
+    const pagesLeft = (): Promise<number> =>
+      app.evaluate(({ webContents }, origin) => webContents.getAllWebContents().filter((contents) => contents.getURL().startsWith(origin)).length, new URL(AUDIO_URL).origin);
+    const playing = (): Promise<number> => shell.evaluate(async () => (await (window as unknown as { pistachio: PistachioApi }).pistachio.getMedia()).filter((media) => media.audible).length);
+    /** A page playing, heard, and known to main as heard: the state its going changes. */
+    const play = async (): Promise<Page> => {
+      await openInItsOwnSpace(shell, AUDIO_URL);
+      const page = await pageAt(app, AUDIO_URL);
+      await installPlayer(page);
+      await expect.poll(() => page.locator("#test-audio").evaluate((audio) => (audio as HTMLAudioElement).readyState)).toBeGreaterThan(0);
+      await page.locator("#start-media").click();
+      await expect.poll(playing).toBe(1);
+      return page;
+    };
+
+    // The page closes itself: its tab goes, and what it played with it.
+    const page = await play();
+    await page.evaluate(() => window.close()).catch(() => undefined);
+    await expect.poll(pagesLeft).toBe(0);
+    await expect.poll(() => shell.evaluate(async () => (await (window as unknown as { pistachio: PistachioApi }).pistachio.getMedia()).length)).toBe(0);
+    expect(await thrownInMain()).toEqual([]);
+
+    // The window closes under a page that plays.
+    await play();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+    await expect.poll(pagesLeft).toBe(0);
+    expect(await thrownInMain()).toEqual([]);
+  } finally {
+    await closeApp(app);
+  }
+});

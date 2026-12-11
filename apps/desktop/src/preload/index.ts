@@ -174,6 +174,9 @@ function subscribe<T>(channel: string, listener: (value: T) => void): () => void
   return () => ipcRenderer.removeListener(channel, handler);
 }
 
+/** Main's performance switches (perfFlag below), once asked. */
+let perfState: { base: boolean | null; named: Record<string, boolean>; live: boolean } | null = null;
+
 const api: PistachioApi = {
   getSnapshot: () => ipcRenderer.invoke(IPC.snapshot) as Promise<ShellSnapshot>,
   onSnapshot(listener) {
@@ -319,6 +322,13 @@ const api: PistachioApi = {
   setOverlay: (active) =>
     ipcRenderer.invoke(IPC.overlaySet, active) as Promise<void>,
   setDesk: (state: DeskState | null) => ipcRenderer.send(IPC.deskSet, state),
+  warmAddress: (tabId: string | null, url: string, likely?: boolean) => ipcRenderer.send(IPC.addressWarm, tabId, url, likely === true),
+  prewarmTab: (tabId: string | null) => ipcRenderer.send(IPC.tabPrewarm, tabId),
+  perfFlag: (name: string, fallback: boolean) => {
+    // Asked of main once (perf-flags.ts), or at every read while a benchmark changes them as the app runs.
+    if (perfState === null || perfState.live) perfState = ipcRenderer.sendSync(IPC.perfFlags) as typeof perfState;
+    return perfState?.named[name] ?? perfState?.base ?? fallback;
+  },
   captureTabStills: (tabIds: string[], width: number) =>
     ipcRenderer.invoke(IPC.deskStillsCapture, tabIds, width) as Promise<PaneStill[]>,
   previewTabStill: (tabId: string, size: { width: number; height: number }, width: number) =>
@@ -344,6 +354,11 @@ const api: PistachioApi = {
     const handler = (_event: Electron.IpcRendererEvent, held: boolean): void => listener(held === true);
     ipcRenderer.on(IPC.deskShift, handler);
     return () => ipcRenderer.removeListener(IPC.deskShift, handler);
+  },
+  onShortcutSheet(listener) {
+    const handler = (_event: Electron.IpcRendererEvent, open: boolean): void => listener(open === true);
+    ipcRenderer.on(IPC.shortcutSheet, handler);
+    return () => ipcRenderer.removeListener(IPC.shortcutSheet, handler);
   },
   onDeskPageInput(listener) {
     const handler = (_event: Electron.IpcRendererEvent, input: DeskPageInput): void => {

@@ -129,6 +129,12 @@ export interface PageContextMenuState {
    * shows the web alone.
    */
   fileLinks?: boolean;
+  /**
+   * The page is a Glance's (the desktop's preview over a tab): a link in it
+   * is not offered a Glance — it is in one, and a click follows it there —
+   * and there is no reader, which is a tab's.
+   */
+  inGlance?: boolean;
   /** Extensions' declared items (the desktop's alone); absent or empty, there is no extensions section. */
   extensions?: readonly PageContextMenuExtensionItem[];
 }
@@ -228,12 +234,16 @@ function pageSection(
   actions: PageContextMenuActions,
 ): Section {
   return [
-    {
-      // Safari's wording: the item says where it takes you, not what it is.
-      label: state.inReaderView ? "Hide Reader" : "Show Reader",
-      accelerator: shortcutAccelerator(state.shortcuts.readerView),
-      click: () => actions.readerView(),
-    },
+    ...(state.inGlance === true
+      ? []
+      : [
+          {
+            // Safari's wording: the item says where it takes you, not what it is.
+            label: state.inReaderView ? "Hide Reader" : "Show Reader",
+            accelerator: shortcutAccelerator(state.shortcuts.readerView),
+            click: () => actions.readerView(),
+          },
+        ]),
     {
       label: "Save Page As…",
       enabled: state.downloadAllowed,
@@ -276,7 +286,7 @@ function linkSection(
       label: "Open Link in New Tab",
       click: () => actions.openInNewTab(params.linkURL),
     },
-    ...(fileLink
+    ...(fileLink || state.inGlance === true
       ? []
       : [
           {

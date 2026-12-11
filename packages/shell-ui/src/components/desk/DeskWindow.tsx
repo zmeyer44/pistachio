@@ -15,7 +15,7 @@ import {
 } from "react";
 import { AudioLines, ChevronLeft, ChevronRight, Crop, Ellipsis, Expand, Maximize2, Minimize2, Minus, PictureInPicture2, RotateCw, Search, X, ZoomOut } from "lucide-react";
 import { agentRingDelayMs } from "@pistachio/shell-contracts/agent-glow";
-import { DESK_DRAWER_TRIGGER, DESK_MINI_ZOOM, MIN_DESK_MASK, type DeskMask } from "@pistachio/shell-contracts/desk";
+import { DESK_DRAWER_TRIGGER, DESK_MINI_ZOOM, holdsDeskGrab, MIN_DESK_MASK, type DeskMask } from "@pistachio/shell-contracts/desk";
 import type { BrowserTabInfo } from "@pistachio/shell-contracts/ipc";
 import { isHomeUrl } from "@pistachio/shell-contracts/home";
 import { notesUrlId } from "@pistachio/shell-contracts/notes";
@@ -75,9 +75,9 @@ interface FrameTip {
   dismiss: () => void;
 }
 
-/** Whether a pointer event holds the desk's grab key. */
+/** Whether a pointer or key event holds the desk's grab key: every key of it (Shift and Option both, by default). */
 export function holdsGrab(event: { shiftKey: boolean; altKey: boolean; metaKey: boolean }, grab: DeskGrab): boolean {
-  return grab === "shift" ? event.shiftKey : grab === "alt" ? event.altKey : grab === "meta" ? event.metaKey : false;
+  return grab !== "off" && holdsDeskGrab({ shift: event.shiftKey, alt: event.altKey, meta: event.metaKey }, grab);
 }
 
 /**
@@ -606,6 +606,7 @@ export const DeskWindow = memo(function DeskWindow({
                 mask={view.mask}
                 unmasking={view.unmasking}
                 waking={waking}
+                drawn={view.drawn}
                 focused={view.focused}
                 // A terminal keeps the size it has while its box is not its own (docs/terminal.md §2).
                 frozen={mini || view.flight !== null || view.closing}
@@ -711,6 +712,7 @@ function WindowPage({
   mask,
   unmasking,
   waking,
+  drawn,
   focused,
   frozen,
 }: {
@@ -721,6 +723,8 @@ function WindowPage({
   mask: DeskMask | null;
   unmasking: DeskMask | null;
   waking: boolean;
+  /** The shell draws the window (something lies over it); else its page's native view lies over this box, unless it is waking. */
+  drawn: boolean;
   focused: boolean;
   frozen: boolean;
 }) {
@@ -749,7 +753,7 @@ function WindowPage({
   if (still !== null) return null;
   return (
     <div className="grid size-full place-items-center">
-      <PanePlaceholder tab={tab}>
+      <PanePlaceholder tab={tab} unseen={!drawn && !waking}>
         <span className="max-w-60 truncate text-[12px] font-medium text-gray-1000">{tab.title || displayHost(tab.url)}</span>
         {/* Only a page main is waking says so: since 2026-10-09 a window nothing calls for (covered, minimized) is left
             asleep on purpose (DeskState.live), its placeholder its favicon and title alone. */}

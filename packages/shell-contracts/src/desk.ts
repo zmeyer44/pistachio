@@ -31,13 +31,31 @@ import type { MediaControl } from "./media.js";
  * Pure on purpose — no Electron, no DOM — so vitest pins it under node.
  */
 
-/** The key that turns a press on a desk page into a window move. */
-export type DeskGrabModifier = "shift" | "alt" | "meta";
+/**
+ * The grab key: what, held, turns a press on a desk page into a window move. Shift and Option together (`shift-alt`,
+ * the default), or Option or Command alone. (Until 2026-11-24 the default was Shift alone, `shift`: it took every
+ * Shift-click from a page, and Shift held for anything else — a selection being extended — grabbed the window.)
+ */
+export type DeskGrabModifier = "shift-alt" | "alt" | "meta";
 
-export const DESK_GRAB_MODIFIERS: readonly DeskGrabModifier[] = ["shift", "alt", "meta"];
+export const DESK_GRAB_MODIFIERS: readonly DeskGrabModifier[] = ["shift-alt", "alt", "meta"];
 
 export function isDeskGrabModifier(value: unknown): value is DeskGrabModifier {
-  return value === "shift" || value === "alt" || value === "meta";
+  return value === "shift-alt" || value === "alt" || value === "meta";
+}
+
+/** Whether the keys held down are the desk's grab key: each key of it (Shift and Option are both wanted, neither alone), whatever else is held. */
+export function holdsDeskGrab(keys: { shift: boolean; alt: boolean; meta: boolean }, grab: DeskGrabModifier | null): boolean {
+  switch (grab) {
+    case "shift-alt":
+      return keys.shift && keys.alt;
+    case "alt":
+      return keys.alt;
+    case "meta":
+      return keys.meta;
+    default:
+      return false;
+  }
 }
 
 /** A box in the window's content coordinates. */
@@ -224,7 +242,7 @@ export interface DeskState {
    * that does not say.
    */
   groupId?: string;
-  /** The modifier that grabs a window from inside its page, or null for none. */
+  /** The key (or keys, held together) that grabs a window from inside its page, or null for none. */
   grab: DeskGrabModifier | null;
   /**
    * Where the dock stands, while it has stepped aside for the window in use
@@ -405,6 +423,14 @@ export interface DeskNotchFrame {
    * sides, so the view and the shell's own nub swell as one.
    */
   swelling: { from: number; to: number; at: number; ms: number };
+  /**
+   * How far the nub is tucked into the corner (0 out, 1 gone; ⌥Space, the
+   * `toggleNub` shortcut): on its way from `from` to `to` since `at`
+   * (wall-clock ms) over `ms`, read off the clock as the swell is. Once it is
+   * in, the shell takes the view away, so the page under it is the page's
+   * again. None: out.
+   */
+  tuck?: { from: number; to: number; at: number; ms: number };
   /** The agent is at work, and the answer floats on the desk: the nub says so. */
   acting: boolean;
   floating: boolean;
@@ -489,6 +515,14 @@ export interface DeskNotchFrame {
    * (wall-clock ms), as the menu is. None while no pill is on its way out.
    */
   pill?: DeskNotchPillWay | null;
+  /**
+   * The window's content size (DIP) this frame was laid out for — performance
+   * switch `resize-main-geometry` (BrowserLayout.for). The nub's views lie in
+   * the desk's trailing foot corner, so as the window changes size main moves
+   * them (`bounds`, `column`, `fan`) with that corner, and the ground with the
+   * window, before the shell's next word.
+   */
+  for?: { width: number; height: number };
 }
 
 /** A box in the desk's trailing foot corner's coordinates: the corner is (0, 0), up and left negative. */
@@ -693,6 +727,14 @@ export function isDeskNotchFrame(value: unknown): value is DeskNotchFrame {
     finite(swelling.at) &&
     finite(swelling.ms) &&
     swelling.ms >= 0 &&
+    (frame.tuck === undefined ||
+      (typeof frame.tuck === "object" &&
+        frame.tuck !== null &&
+        finite(frame.tuck.from) &&
+        finite(frame.tuck.to) &&
+        finite(frame.tuck.at) &&
+        finite(frame.tuck.ms) &&
+        frame.tuck.ms >= 0)) &&
     typeof frame.acting === "boolean" &&
     typeof frame.floating === "boolean" &&
     typeof lane === "object" &&
@@ -1025,11 +1067,12 @@ export function isDeskCycleKey(input: DeskKeyInput): boolean {
   return input.type === "keyDown" && input.key === "Tab" && !input.control && !input.alt && !input.meta;
 }
 
-/** Whether an input event's modifier list holds the desk's grab key. */
+/** Whether an input event's modifier list holds the desk's grab key (holdsDeskGrab), whatever Electron calls ⌘. */
 export function holdsDeskModifier(modifiers: readonly string[] | undefined, grab: DeskGrabModifier | null): boolean {
   if (grab === null || modifiers === undefined) return false;
-  const names = grab === "meta" ? ["meta", "command", "cmd"] : [grab];
-  return modifiers.some((modifier) => names.includes(modifier.toLowerCase()));
+  const names = modifiers.map((modifier) => modifier.toLowerCase());
+  const held = (...keys: string[]): boolean => names.some((name) => keys.includes(name));
+  return holdsDeskGrab({ shift: held("shift"), alt: held("alt"), meta: held("meta", "command", "cmd") }, grab);
 }
 
 /** A still request: at most this many device px wide, whatever the page's box. */

@@ -3765,6 +3765,7 @@ export class ShellHost implements ShellApi, StreamShellApi {
       createTab: (url, options) =>
         this.#createTab(url, { anchorId: options?.anchorId ?? null, activate: options?.activate }),
       navigate: (tabId, url) => this.navigate(tabId, url),
+      closeTab: (tabId) => this.closeTab(tabId),
     };
   }
 

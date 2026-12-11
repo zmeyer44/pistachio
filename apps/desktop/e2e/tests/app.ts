@@ -91,7 +91,7 @@ export interface DeskFeelSeed {
   physics?: "glide" | "snap" | "free";
   spring?: "snappy" | "bouncy" | "smooth" | "eased";
   motion?: "lifted" | "live";
-  grab?: "shift" | "alt" | "meta" | "off";
+  grab?: "shift-alt" | "alt" | "meta" | "off";
   layout?: "smart" | "hand";
   zoom?: "actual" | "slight" | "fit" | "strong" | "strongest";
   deceleration?: number;

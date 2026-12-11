@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      The utility chrome views over the pages (main/chrome-view.ts: the drag layer, the find bar, the bookmark card,
+      the notices, the desk's nub, shelf and floating video, and the nub's offscreen picture), on an entry of their
+      own (src/chrome.tsx) that never evaluates the shell's code. Its policy is the shell's (index.html).
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http: crx: pistachio-ext:; frame-src 'self' pistachio-app://surface pistachio-app://note-frame https:; media-src 'self' blob: data: https: http://127.0.0.1:*; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:*"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pistachio</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/chrome.tsx"></script>
+  </body>
+</html>

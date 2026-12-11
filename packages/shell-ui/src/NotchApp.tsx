@@ -26,6 +26,10 @@
  * The swell is drawn here too, read off the same clock as the shell's own
  * (DeskNotchFrame.swelling, NubMotion's `follow`): the view's box holds the
  * nub swelled, so it only changes its outline as it swells, never its box.
+ * So is its way into the corner and back out (⌥Space, DeskNotchFrame.tuck):
+ * once it is in, the shell takes this view away, and the page under the
+ * corner is the page's again; coming out, the view is shown a moment before
+ * the nub sets off, so its way out is drawn here from the start.
  *
  * Elsewhere the nub is a hole down to the shell's ground; here a page lies
  * under it, so the view paints that ground itself (shell.css .desk-notch-view):
@@ -118,7 +122,7 @@ export function NotchApp({ picture = false, buttons = false, fan = false }: { pi
   useLayoutEffect(() => {
     const motion = motionRef.current;
     if (frame === null || motion === null) return;
-    motion.follow(frame.swelling, frame.lane);
+    motion.follow(frame.swelling, frame.lane, frame.tuck);
     motion.refresh();
   }, [frame]);
   // Its menu out or in, on the view's own clock from the shell's word — one older than the menu's motion is where the

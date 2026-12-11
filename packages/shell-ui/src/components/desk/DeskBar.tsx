@@ -54,6 +54,7 @@ import { shortcutLabel } from "@pistachio/shell-contracts/shortcuts";
 import { webSearchUrl } from "@pistachio/shell-contracts/search";
 import type { TabGroupInfo } from "@pistachio/shell-contracts/tab-groups";
 import { nativeApi, shellApi } from "../../api";
+import { shellPerf } from "../../lib/perf";
 import { composerAccepts, formatAttachmentText, formatSelectionText, selectionChipLabel, toAgentAttachments, type ComposerAttachment } from "../../lib/chat-attachments";
 import { useDeskFileDrag } from "../../lib/desk/file-drag";
 import { addContextFiles } from "../../lib/desk/group-context";
@@ -119,7 +120,7 @@ import { ExtensionMark } from "../extensions/LedgeIcon";
 import { StatusPillRow } from "../extensions/StatusPillRow";
 import { sendRowPress, sendStatusAction, StatusPills, useStatusPills } from "../extensions/StatusPills";
 import { FileGlyph, fileKindLabel } from "./files/FileGlyph";
-import { nubTimeScale, type NubMotion, type PillParts, type PillSource, type PillWay, type Swelling } from "./nub-motion";
+import { TUCK_IN_MS, UNTUCKED, nubTimeScale, type NubMotion, type PillParts, type PillSource, type PillWay, type Swelling } from "./nub-motion";
 
 /** A file of the group's context the Bar can mention: its bytes are on this Mac. */
 type MentionFile = GroupContextFile & { here: boolean };
@@ -162,6 +163,13 @@ const TIP_DELAY_MS = 350;
 const TIP_LINGER_MS = 200;
 /** The pointer on the nub this long before it swells (and what it opens is made room for): one passing over it on its way elsewhere moves nothing (transitions.dev's intent delay, `--duration-micro`). */
 const NUB_HOVER_MS = 80;
+/**
+ * The nub coming back out of the corner over a live page sets off this long after it is asked for (ms): main's notch
+ * view, taken away while it was in, is shown again first, so its way out is drawn there from the start.
+ */
+const TUCK_LEAD_MS = 60;
+/** Tucked, the nub's view goes once the nub is in (TUCK_IN_MS) and a moment more, so the last it drew is the corner empty. */
+const TUCK_SETTLE_MS = 60;
 /** While the pointer is on the nub, the OS's pointer is read this often, for a leave the shell never hears. */
 const BAR_POINTER_CHECK_MS = 150;
 /** The pointer on the pill's tray this long before it opens (the same intent delay), and off it this long before it closes: a pass on the way to the field, or a slip off its end, moves nothing. */
@@ -1015,10 +1023,23 @@ export const DeskBar = memo(function DeskBar({
     [raisedWidth],
   );
   const pillLingers = useLinger(pillOpen, NOTCH_CLOSE_MS, true);
+  // Tucked into the corner (⌥Space; the desk store's `nubTucked`), out of the way of the page under it: the nub, its
+  // lane and the extensions' pills in it — once nothing is out of it. What it opens still comes out of it meanwhile
+  // (⌘I brings the pill out of the corner, the nub with it), and once that is back in, the nub goes back in too.
+  const nubTucked = useDeskStore((state) => state.nubTucked);
+  const outOfNub = useLinger(pillWanted || pillOpen || menuWanted || pickerOpen || dockedAnswer, NUB_CLOSE_MS, true);
+  const tucked = nubTucked && !outOfNub;
+  const tuckedNow = useRef(tucked);
+  tuckedNow.current = tucked;
+  /** Tucked and in: nothing of the nub is drawn, and main's notch view goes (below). */
+  const tuckOverdue = useOverdue(tucked, (TUCK_IN_MS + TUCK_SETTLE_MS) * nubTimeScale());
+  /** Tucked with no way to go (reduced motion, or the Bar come up tucked): in at once (`tuckWay`, below). */
+  const tuckAtOnce = useRef(false);
+  const tuckedAway = tucked && (tuckOverdue || tuckAtOnce.current);
   // (The view's pill is no cover: it lies over the pages. The keys' menu still covers the pill's place with its own.)
   const pillCovering = (!overView && (pillLingers || pillWanted)) || (menuWanted && menuCovers);
   useCover(engine, "pill", barRef, pillCovering, pillShape);
-  const laneTarget = useSteadyLane(statusPills.length > 0 && !statusRaised ? nubLaneFor(pillsWidth) : 0);
+  const laneTarget = useSteadyLane(statusPills.length > 0 && !statusRaised && !tucked ? nubLaneFor(pillsWidth) : 0);
   // The pill's close above the nub, while the pill is out (not while the menu is: it would stand among its droplets).
   const closeUp = pillOpen && !menuWanted && !pickerOpen;
   // The chat's side button above it (2026-10-09), while no card floats — not out on the desk, nor at the side already.
@@ -1260,6 +1281,33 @@ export const DeskBar = memo(function DeskBar({
     const motion = nubMotion.current;
     if (motion !== null) setSwelling(motion.swell(swellTo));
   }, [swellTo]);
+  // Into the corner and back out, on the nub's clock (nub-motion's tuckAt), which the notch view reads too.
+  // (The Bar come up with the nub tucked away already — the Profile changed — has it in the corner from the start.)
+  const [tuckWay, setTuckWay] = useState<Swelling>(UNTUCKED);
+  const tuckFirst = useRef(true);
+  useLayoutEffect(() => {
+    const motion = nubMotion.current;
+    const first = tuckFirst.current;
+    tuckFirst.current = false;
+    if (motion === null) return;
+    const way = motion.tuck(tucked ? 1 : 0, tucked ? 0 : TUCK_LEAD_MS, first);
+    tuckAtOnce.current = way.to === 1 && way.ms === 0;
+    setTuckWay(way);
+  }, [tucked]);
+  // Tucked away with something out of it: that goes back in first — the menu and the conversations, the pill (what
+  // is typed in it kept, as its close keeps it), and the answer docked on it — and the nub after it. The pointer
+  // resting on it is gone with it.
+  const tuckAsked = useRef(nubTucked);
+  const putAway = useRef({ pillWanted, stowPill: (): void => undefined });
+  useEffect(() => {
+    if (tuckAsked.current === nubTucked) return;
+    tuckAsked.current = nubTucked;
+    if (!nubTucked) return;
+    setMenuOpen(false);
+    setPickerOpen(false);
+    leaveNub();
+    if (putAway.current.pillWanted && !inCardNow.current) putAway.current.stowPill();
+  }, [nubTucked, leaveNub]);
   const pillWas = useRef(false);
   /** The pill's way out as the nub's motion began it, for the notch view's nub (DeskNotchFrame's `pill`); none once it goes back in. */
   const [pillWay, setPillWay] = useState<PillWay | null>(null);
@@ -1318,6 +1366,7 @@ export const DeskBar = memo(function DeskBar({
     if (unwind.current.answerCloses) setAnswerOpen(false);
     blurPillField();
   }, [blurPillField]);
+  putAway.current = { pillWanted, stowPill };
   /**
    * The side button above the close (2026-10-09): the chat into its place at the desk's side — the card docked on the
    * pill torn off and sprung there, as a drag would leave it; no card out, it comes out there (the motion snaps it as
@@ -1591,6 +1640,8 @@ export const DeskBar = memo(function DeskBar({
         } else if (input === "away") {
           setPickerOpen(false);
           setMenuOpen(false);
+        } else if (tuckedNow.current && input !== "leave") {
+          // (On its way into the corner the view is still up: the pointer passing it, a press, are the page's.)
         } else if (input === "enter") {
           if (armed.current) return;
           void pointerOnNub().then((on) => {
@@ -1611,9 +1662,14 @@ export const DeskBar = memo(function DeskBar({
   // Over a live page, the idle nub is main's notch view (NotchApp), drawn over the page as nothing of the shell's can
   // be: it is told where (the box the nub may fill, its corner the desk's), how swelled it is, and what it shows.
   // Once what the nub opens has made the page under it a still, there is no live page under it, and the view goes.
-  const overPage = view.notchOver && !capturing;
+  // (Tucked into the corner and in, there is none: the page under the corner is the page's again.)
+  // Nor under the walkthrough or the sign-in screen, which take the whole window: the pages are put away under them
+  // and the view would stand over them in its corner, as it did until 2026-12-09. (Asked of main as a nub gone, not
+  // left to the veil: the glass under the view goes with it only on a word about the nub.)
+  const onboardingOpen = useAppStore((state) => state.onboardingOpen);
+  const overPage = view.notchOver && !capturing && !tuckedAway && !onboardingOpen;
   // The pills in the lane, for the view to lay where the shell lays them (none while they stand by the Bar's pill).
-  const lanePills = statusRaised ? NO_PILLS : statusPills;
+  const lanePills = statusRaised || tucked ? NO_PILLS : statusPills;
   useLayoutEffect(() => {
     const api = nativeApi();
     const el = nubRef.current;
@@ -1623,6 +1679,7 @@ export const DeskBar = memo(function DeskBar({
       api.setDeskNotch(null);
       return;
     }
+    const followMain = shellPerf("resize-main-geometry", false);
     const send = (): void => {
       const stage = el.closest(".desk-stage")?.getBoundingClientRect();
       if (stage === undefined) return;
@@ -1641,6 +1698,7 @@ export const DeskBar = memo(function DeskBar({
         swell: NUB_SWELL,
         corner: cornerOf(el),
         swelling,
+        tuck: tuckWay,
         acting,
         floating: floatingOut,
         ground: { x: ground.x, y: ground.y, width: ground.width, height: ground.height },
@@ -1657,6 +1715,8 @@ export const DeskBar = memo(function DeskBar({
         fanDraws,
         menu: menuWay,
         pill: pillWay,
+        // (The window's size it was laid out for: main moves the views with the desk's corner meanwhile.)
+        ...(followMain ? { for: { width: window.innerWidth, height: window.innerHeight } } : {}),
       });
     };
     send();
@@ -1668,7 +1728,7 @@ export const DeskBar = memo(function DeskBar({
       observer.disconnect();
       window.removeEventListener("resize", send);
     };
-  }, [overPage, group.title, group.color, askKey, swelling, acting, floatingOut, laneWay, laneHeld, lanePills, pillsWidth, notchW, notchH, closeUp, sideUp, buttonsOut, fanUp, fanDraws, menuWay, pillWay]);
+  }, [overPage, group.title, group.color, askKey, swelling, tuckWay, acting, floatingOut, laneWay, laneHeld, lanePills, pillsWidth, notchW, notchH, closeUp, sideUp, buttonsOut, fanUp, fanDraws, menuWay, pillWay]);
   useEffect(() => () => nativeApi()?.setDeskNotch(null), []);
 
   // A button's tooltip is open: the band it appears in — above the pill, or beside the nub — is a cover, and stays
@@ -1774,7 +1834,7 @@ export const DeskBar = memo(function DeskBar({
       </div>
       <div ref={hintRef} className="desk-answer-hint" data-testid="desk-answer-hint" aria-hidden="true" />
       {/* Extensions' live pills in the nub's lane (pistachio.ui.setStatus): left of the pill while it is out. */}
-      <StatusPills pills={statusPills} raised={statusRaised} shown={!statusRaised || shownCover("pill")} onWidth={setPillsWidth} />
+      <StatusPills pills={statusPills} raised={statusRaised} shown={!tucked && (!statusRaised || shownCover("pill"))} onWidth={setPillsWidth} />
       {/* One column, the pill's width: the answer rests on the pill, however tall the pill grows. */}
       <div className="desk-bar-column">
         {/* The card of the space the desk just passed from, on its way out with that space's windows (card-pass.ts). */}
@@ -1927,6 +1987,7 @@ export const DeskBar = memo(function DeskBar({
           menuOpen={menuShown}
           chatsOpen={pickerOpen}
           hovered={hovered}
+          tucked={tucked}
           faceTip={faceTip}
           tip={nubTip}
           // Over a live page the notch view draws the menu (veiled here: in place for the droplets' tooltips, unseen).

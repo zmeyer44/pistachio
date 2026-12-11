@@ -180,6 +180,21 @@ describe("editable shortcuts", () => {
     expect(sanitizeShortcuts({ ...older, openNotes: "Mod+3" })).toMatchObject({ openNotes: "Mod+3", goToSpace2: null, goToSpace3: "Mod+4" });
   });
 
+  it("tucks the desk's nub into its corner and back on ⌥Space, on the Mac alone, yielding the key to an older custom binding", () => {
+    expect(DEFAULT_SHORTCUTS.toggleNub).toBe("Alt+Space");
+    expect(shortcutLabel(DEFAULT_SHORTCUTS.toggleNub, "darwin")).toBe("⌥Space");
+    // ⌥Space composes a no-break space, never plain ASCII: it is the binding, in the shell (a DOM event) and in a page
+    // (Electron's Input, which may name the key as plain space).
+    expect(shortcutActionForEvent(DEFAULT_SHORTCUTS, { key: "\u00a0", code: "Space", altKey: true }, "darwin", "native")).toBe("toggleNub");
+    expect(shortcutActionForEvent(DEFAULT_SHORTCUTS, { key: " ", code: "Space", alt: true }, "darwin", "native")).toBe("toggleNub");
+    // The web has no desk, and so no nub: the key goes on to the page.
+    expect(shortcutActionForEvent(DEFAULT_SHORTCUTS, { key: " ", code: "Space", alt: true }, "darwin", "stream")).toBeNull();
+    // Plain Space is typing.
+    expect(shortcutActionForEvent(DEFAULT_SHORTCUTS, { key: " ", code: "Space" }, "darwin", "native")).toBeNull();
+    const { toggleNub: _omitted, ...older } = DEFAULT_SHORTCUTS;
+    expect(sanitizeShortcuts({ ...older, openNotes: "Alt+Space" })).toMatchObject({ openNotes: "Alt+Space", toggleNub: null });
+  });
+
   it("leaves Option alone to type where the layout puts a character there", () => {
     // A German Mac types @ on ⌥L, and [ on ⌥5: those presses are text, never a binding.
     expect(shortcutFromEvent({ key: "@", code: "KeyL", alt: true }, "darwin")).toBeNull();

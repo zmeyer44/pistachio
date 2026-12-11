@@ -1,4 +1,6 @@
 import { sanitizePageResume, type PageResumeState } from "@pistachio/shell-contracts/page-resume";
+import { probeSection } from "./perf-probe";
+import { perfFlag } from "./perf-flags";
 import { randomUUID } from "node:crypto";
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
@@ -32,6 +34,7 @@ import {
   type Streams,
   type WebContents,
   type WebContentsDidStartNavigationEventParams,
+  type WebPreferences,
 } from "electron";
 import type { PolicyEnforcer } from "@pistachio/policy";
 import type { ThreadListItem } from "@pistachio/protocol";
@@ -45,6 +48,7 @@ import {
 } from "@pistachio/agent-runtime";
 import type {
   BrowserLayout,
+  ViewFollow,
   BrowserTabInfo,
   CommandPaletteSnapshot,
   ContentBounds,
@@ -60,13 +64,14 @@ import type {
   TabSwitcherThumbnail,
   RecentlyClosedTabInfo,
 } from "@pistachio/shell-contracts/ipc";
-import { IPC } from "@pistachio/shell-contracts/ipc";
+import { followedBox, IPC } from "@pistachio/shell-contracts/ipc";
 import type { DragSample, ShellCommand } from "@pistachio/shell-contracts/chrome";
 import {
   DESK_DRAWER_KEEP,
   DESK_DRAWER_TRIGGER,
   DESK_MINI_ZOOM,
   deskMaskKey,
+  holdsDeskGrab,
   holdsDeskModifier,
   isDeskUndoKey,
   isDeskCycleKey,
@@ -74,6 +79,7 @@ import {
   MAX_DESK_STILL_WIDTH,
   MAX_DESK_WINDOWS,
   type DeskGrab,
+  type DeskGrabModifier,
   type DeskHover,
   type DeskMask,
   type DeskMaskedPage,
@@ -97,9 +103,12 @@ import { focusEmulationAttached, setFocusEmulation } from "./forced-focus";
 import { holdDebugger, releaseDebugger } from "./debugger-hold";
 import { freshenStills, glanceMoves } from "./glance-scope";
 import { CrashReloads, crashKind, DragWatch, pageSite, readPageDragReport, type PageDrag, type PageHealthEvent } from "./page-health";
+import { diedOfMemory, FREEZE_HIDDEN_MS, freezePage, readPressureLevel, tabsToSleep, thawPage, trimPage, TRIM_HIDDEN_MS, type RestingTab } from "./tab-rest";
 import { MODIFIER_KEYS, type ModifierKeys } from "./os-keys";
 import { APP_ICON_SCRIPT, APP_ICON_WORLD, pickAppIcon } from "./app-icon";
 import { PAGE_CORNERS_WORLD, pageCorners, pageCornersScript } from "./page-corners";
+import { ConnectionWarmer, followsLink, LearnedOrigins, mayPrerenderAddress, preconnectOrigin, PRERENDER_MEDIA_HOLD, PRERENDER_MEDIA_RELEASE, PRERENDER_MEDIA_WORLD, prerenderAllowedAt, RESOURCE_ORIGINS_WORLD, resourceOriginsScript, swapStack } from "./navigation-warmup";
+import { isCrossSite } from "./shields/url-rules";
 import { ReaderStore, type ReaderActions } from "./reader-store";
 import { runInView } from "./run-scope";
 import { readerSpeechText, readerUrl, type ReaderArticle } from "@pistachio/shell-contracts/reader";
@@ -214,6 +223,7 @@ import { BrowserPolicyStore } from "./browser-policy-store";
 import { SpaceStore } from "./space-store";
 import { TabSessionStore } from "./tab-session-store";
 import {
+  MAX_RESTORED_HISTORY_ENTRIES,
   MAX_RESTORED_TABS_PER_SPACE,
   TAB_SESSION_VERSION,
   sanitizeTabSession,
@@ -270,6 +280,8 @@ import type { ProxyCredential } from "./egress/egress-service";
 import type { ElectronInputStep } from "@pistachio/live-share";
 import { wakeAndLayOut } from "./live/live-hold";
 import { PageCaptureGrants } from "./page-capture-grants";
+import { tabPreloadArguments, tabPreloadOff } from "./tab-preload-switches";
+import { WarmTabView } from "./warm-tab-view";
 
 /** Ignore brief media starts such as notification pings; the card reveal waits them out. */
 const MEDIA_REVEAL_DELAY_MS = 900;
@@ -303,10 +315,49 @@ const READ_ALOUD_FAILURE_LINGER_MS = 6_000;
  * the page within milliseconds; this only has to outlast a busy renderer.
  */
 const EMPTY_COPY_WINDOW_MS = 1_000;
-const TAB_IDLE_SUSPEND_MS = 60 * 60 * 1_000;
+/** Under PISTACHIO_E2E a probe may shorten a lifecycle clock (PISTACHIO_E2E_TAB_IDLE_MS, …); never otherwise. */
+function e2eClock(name: string, fallback: number): number {
+  const value = process.env["PISTACHIO_E2E"] === "1" ? Number(process.env[name]) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+const TAB_IDLE_SUSPEND_MS = e2eClock("PISTACHIO_E2E_TAB_IDLE_MS", 60 * 60 * 1_000);
 /** The most hidden tabs one conversation keeps (openHiddenTab): opening another closes its oldest. */
 const MAX_HIDDEN_TABS = 6;
-const TAB_LIFECYCLE_SWEEP_MS = 60 * 1_000;
+const TAB_LIFECYCLE_SWEEP_MS = e2eClock("PISTACHIO_E2E_LIFECYCLE_SWEEP_MS", 60 * 1_000);
+/**
+ * The idle rule's clock starts when the page went out of sight, not when it
+ * was last chosen (perf flag "idle-from-hidden"): until 2026-12-09 a tab read
+ * for more than TAB_IDLE_SUSPEND_MS was put to sleep within a sweep of being
+ * left, its `lastActiveAt` being when it was chosen (docs/performance.md).
+ */
+const IDLE_FROM_HIDDEN = perfFlag("idle-from-hidden", true);
+/**
+ * Memory Saver (tab-rest.ts): pressure-led sleep of tabs out of sight, and relief before a page dead of memory is reloaded.
+ * Off until its owner says otherwise: a slept tab comes back by a reload (1.5–2 s measured), and under pressure that
+ * reaches tabs out of sight for only 15 minutes (docs/performance.md).
+ */
+const MEMORY_SAVER = perfFlag("memory-saver", false);
+/** Tabs out of sight for TRIM_HIDDEN_MS are asked once to give memory back (tab-rest.ts trimPage). */
+const TAB_TRIM = perfFlag("tab-trim", false);
+/** Tabs out of sight for FREEZE_HIDDEN_MS are frozen (page lifecycle "frozen": no timers, no tasks) until shown (tab-rest.ts). */
+const TAB_FREEZE = perfFlag("tab-freeze", false);
+/**
+ * As the window changes size, main places the pages the shell said follow it (BrowserLayout.for, ViewFollow) itself, in
+ * the same turn as the window — before the shell has heard of the size, laid out and said so (docs/performance.md).
+ */
+const RESIZE_MAIN_GEOMETRY = perfFlag("resize-main-geometry", false);
+
+/** A follow the shell sent that holds up: every number finite, the box not empty. */
+function isViewFollow(value: unknown): value is ViewFollow {
+  if (typeof value !== "object" || value === null) return false;
+  const follow = value as Record<string, unknown>;
+  return (
+    (["x", "y", "width", "height", "kx", "ky", "kw", "kh"] as const).every((key) => typeof follow[key] === "number" && Number.isFinite(follow[key])) &&
+    (follow["foot"] === undefined || (typeof follow["foot"] === "number" && Number.isFinite(follow["foot"])))
+  );
+}
+/** How long publishing's save waits for more changes (persistSessionSoon): the tab session store's own write delay. */
+const SESSION_SAVE_DELAY_MS = 120;
 const RECENTLY_CLOSED_LIMIT = 25;
 /** How long a closing page gets to answer beforeunload before it is closed regardless. */
 const UNLOAD_ANSWER_TIMEOUT_MS = 10_000;
@@ -408,6 +459,13 @@ interface ManagedTab {
    * `info.extensionId` says the same to everything else.
    */
   extensionId: string | null;
+  /**
+   * The stack the tab had before its page was swapped for a prerendered one
+   * (`prerender-typed`, #activatePrerender), page state and all: this view's
+   * own stack starts at the swapped-in page, so Back past its start loads
+   * these (#backPastPrerender), and the tab's saved stack is both joined.
+   */
+  priorHistory?: TabHistory | null;
 }
 
 /**
@@ -549,6 +607,10 @@ export interface BrowserShields {
   siteState(contentsId: number, url: string): ShieldsSiteState;
   setSite(site: string, enabled: boolean): void;
   respond(url: URL): Response | null;
+  /** Where a top-level GET of `url` would really go (bounce skipped, http upgraded), or null when Shields would stop it. */
+  navigationTarget?(url: string): string | null;
+  /** Whether Shields would block a request to `origin` from a page at `topUrl` (nothing is warmed there). */
+  blocksOrigin?(origin: string, topUrl: string): boolean;
 }
 
 /**
@@ -571,6 +633,12 @@ export interface BrowserControllerHooks {
    */
   findModel?: () => Experimental_EvaluationModel | null;
   onArchiveTab?: (id: string, contents: WebContents) => void;
+  /**
+   * The loading predictor's memory (./navigation-warmup.ts LearnedOrigins),
+   * persisted by its owner: `changed` after each recorded load. Absent, no
+   * site's origins are learned or warmed.
+   */
+  learnedOrigins?: { store: LearnedOrigins; changed(): void };
   archiveResponse?: (url: URL, spaceId: string) => Promise<Response> | null;
   /**
    * Ad and tracker protection (docs/shields.md): attached to every Space
@@ -737,6 +805,42 @@ export interface BrowserControllerHooks {
   };
 }
 
+/** The hidden tabs' owner a prerendered page is (ManagedTab hiddenFor): no conversation has this id. */
+const PRERENDER_OWNER = "pistachio:prerender";
+/** How long the address bar's row must hold one address before it is prerendered. */
+const PRERENDER_SETTLE_MS = 250;
+/** How long a prerendered page waits for ↵ (from the last time the bar named it). */
+const PRERENDER_KEEP_MS = 15_000;
+/** ↵ before the prerendered page's server answered: how long the page in the tab stays up waiting for it (then it is shown, still loading). */
+const PRERENDER_COMMIT_WAIT_MS = 5_000;
+/** How long the page being left may take to answer its beforeunload before the swap goes ahead without it. */
+const PRERENDER_UNLOAD_WAIT_MS = 1_000;
+
+interface PendingPrerender {
+  url: string;
+  /** The hidden tab, once made. */
+  tabId: string | null;
+  /** The tab whose address bar named it: the only one ↵ swaps it into. */
+  sourceTabId: string;
+  partition: string;
+  startedAt: number;
+  expires: ReturnType<typeof setTimeout>;
+  /** Its document has committed (did-navigate): there is a page to show. */
+  committed: boolean;
+  /** Its load failed: ↵ loads the address as usual, to a page of its own and with the tab's Back. */
+  failed: boolean;
+  /** ↵ came before it committed, and waits for it (#activatePrerender). */
+  activating: boolean;
+  /** Held at the pane's size by an emulated viewport (#startPrerender), taken off once shown. */
+  emulated: boolean;
+  /** Permission requests it made out of sight: put to the person once it is shown, refused if it never is. */
+  parked: { replay: () => void; refuse: () => void }[];
+}
+
+/** How long the pointer rests on a link before its origin is warmed (Chrome's hover preconnect waits about as long). */
+const LINK_HOVER_WARM_MS = 60;
+/** After a page's load, how long before its Resource Timing is read for the loading predictor (late critical fetches in). */
+const LEARN_ORIGINS_DELAY_MS = 1500;
 /** How long a closed switcher's page waits to be laid out before it gives up on the keyboard. */
 const PAGE_FOCUS_WAIT_MS = 1500;
 /** How long the switcher waits on its first captures before painting what it has. */
@@ -752,15 +856,31 @@ const POINTER_INPUT_TYPES: ReadonlySet<string> = new Set(["mouseDown", "mouseWhe
 export type DurableSessionApplyMode = "replace" | "merge";
 
 /**
+ * Whether a load's rejection only says the load was overtaken (net error -3).
+ * By its number, not its name alone: Electron names it ERR_ABORTED when a
+ * navigation is overtaken before it commits, but a document that had
+ * committed and was still loading when the next load began fails with -3 and
+ * NO name (`did-fail-load` from the renderer carries an empty description),
+ * and loadURL rejects the NEW load with that — " (-3) loading '<the old
+ * address>'". Read by name alone until 2026-12-09, that one was told to the
+ * caller as a failure, though the new page loads.
+ */
+export function isAbortedLoad(error: unknown): boolean {
+  const candidate = error as { errno?: unknown; code?: unknown } | null;
+  return typeof candidate === "object" && candidate !== null && (candidate.code === "ERR_ABORTED" || candidate.errno === -3);
+}
+
+/**
  * loadURL rejects with ERR_ABORTED when the page supersedes the initial
- * navigation (e.g. Google's SERP replaces a stale `sei=` URL); the tab still
- * loads, so that rejection is not a failure.
+ * navigation (e.g. Google's SERP replaces a stale `sei=` URL), and when the
+ * load overtakes a page still loading (isAbortedLoad); the tab still loads,
+ * so that rejection is not a failure.
  */
 async function loadTabUrl(contents: WebContents, url: string): Promise<void> {
   try {
     await contents.loadURL(url);
   } catch (error) {
-    if ((error as { code?: string } | null)?.code !== "ERR_ABORTED") throw error;
+    if (!isAbortedLoad(error)) throw error;
   }
 }
 
@@ -797,6 +917,32 @@ function captureTabHistory(contents: WebContents, withPageState: boolean): TabHi
       })),
       contents.navigationHistory.getActiveIndex(),
       (entry) => restorableUrl(entry.url),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A page's stack as a prerender swap keeps it (./navigation-warmup.ts
+ * swapStack): captureTabHistory's, except that a stack of one is a stack — a
+ * tab's first page is still reached by Back past the page swapped in after
+ * it. `upToShown`: without the entries after the shown one (what a page left
+ * by a navigation keeps).
+ */
+function swapTabHistory(contents: WebContents, withPageState: boolean, upToShown: boolean): TabHistory | null {
+  if (contents.isDestroyed()) return null;
+  try {
+    return swapStack(
+      contents.navigationHistory.getAllEntries().map((entry) => ({
+        url: entry.url,
+        title: entry.title,
+        ...(withPageState && entry.pageState !== undefined ? { pageState: entry.pageState } : {}),
+      })),
+      contents.navigationHistory.getActiveIndex(),
+      (entry) => restorableUrl(entry.url),
+      MAX_RESTORED_HISTORY_ENTRIES,
+      upToShown,
     );
   } catch {
     return null;
@@ -875,12 +1021,24 @@ async function loadTabHistory(contents: WebContents, history: TabHistory | null,
       return;
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
-      if (code === "ERR_ABORTED") return;
+      if (isAbortedLoad(error)) return;
       // A load error is the page's, and the stack is already in place.
       if (typeof code === "string" || contents.isDestroyed()) throw error;
     }
   }
   await loadTabUrl(contents, url);
+}
+
+/**
+ * A tab's stack across a prerender swap (ManagedTab.priorHistory): the
+ * entries up to and including the page that was swapped out, then the
+ * swapped-in view's own — the forward entries the old page had are gone, as
+ * a navigation would have dropped them.
+ */
+function joinTabHistory(prior: TabHistory | null, current: TabHistory | null): TabHistory | null {
+  if (prior === null || current === null) return current ?? prior;
+  const before = prior.entries.slice(0, prior.index + 1);
+  return { entries: [...before, ...current.entries], index: before.length + current.index };
 }
 
 /**
@@ -1113,6 +1271,20 @@ export class BrowserController {
    */
   #publishHeld = 0;
   #publishOwed = false;
+  /** The publisher main hands in (index.ts `publish`), without the reconcile #onChange runs first. */
+  #publishOnly: () => void = () => {};
+  /**
+   * A page told something about itself (title, icon, loading, address) since the spaces were last trued up: the
+   * reconcile is owed once, before the next snapshot (settleTabGroups), not run on every such event — none of them
+   * moves a tab between spaces. (perfFlag "lean-page-publish", OFF by default: measured, each page event comes in
+   * its own task and is published on its own, so the reconcile ran as often either way — no gain. Kept to measure
+   * bursts of many tabs; off, every page event reconciles as before.)
+   */
+  #reconcileOwed = false;
+  readonly #leanPagePublish = perfFlag("lean-page-publish", false);
+  /** The session's save waiting for a burst of publishes to end (persistSessionSoon). */
+  #persistTimer: NodeJS.Timeout | null = null;
+  readonly #lazySessionSave = perfFlag("lazy-session-save", true);
   /** Called after a tab view is added to the window, so overlays can re-raise. */
   readonly #onViewAdded: () => void;
   readonly #tabPreload: string;
@@ -1190,6 +1362,37 @@ export class BrowserController {
   #initialized = false;
   readonly #configuredSessions = new WeakSet<Session>();
   readonly #hooks: BrowserControllerHooks;
+  /**
+   * Connections warmed before a navigation asks for them (./navigation-warmup.ts): the address bar's active row
+   * (`preconnect-typed`), a link pressed (`preconnect-press`) or only pointed at (`preconnect-hover`), and the
+   * origins a site needed last time (`preconnect-learned`). Each a performance switch (./perf-flags.ts), read once.
+   */
+  readonly #warmer = new ConnectionWarmer();
+  readonly #warmTyped = perfFlag("preconnect-typed", true);
+  readonly #warmPress = perfFlag("preconnect-press", true);
+  // OFF until its owner says otherwise: pointing at a link is not choosing it, and the warm-up shows the person's
+  // address to a site they may never have visited. A press is followed by the navigation itself within ~100ms.
+  readonly #warmHover = perfFlag("preconnect-hover", false);
+  // OFF: on the bench it measured no gain (the feed's critical path is CORS fetches, which use Chromium's
+  // uncredentialed socket pool; session.preconnect opens credentialed sockets only).
+  readonly #warmLearned = perfFlag("preconnect-learned", false);
+  /** The learned origins named to the page itself, as `Link: rel=preconnect` on its response (#configureSession). */
+  readonly #warmLearnedHeader = perfFlag("preconnect-learned-header", false);
+  /** `prerender-typed`, read where it is used: a benchmark may turn it on and off in one launch (PISTACHIO_PERF_LIVE). */
+  get #prerenderTyped(): boolean {
+    return perfFlag("prerender-typed", false);
+  }
+  /** The prerendered page waiting for ↵ (`prerender-typed`), and the address about to be prerendered once it holds. */
+  /**
+   * The next fresh web tab's renderer, already running (`warm-tab-view`, ./warm-tab-view.ts). OFF: it keeps one more
+   * renderer process alive (memory this machine and many others are short of), for ~45 ms off a new tab's commit when
+   * its response comes sooner than a renderer launches.
+   */
+  readonly #warmTab = perfFlag("warm-tab-view", false) ? new WarmTabView() : null;
+  #prerender: PendingPrerender | null = null;
+  #prerenderCandidate: { url: string; tabId: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** Bumped whenever what is to be prerendered changes: a start that waited on the kernel finds it overtaken. */
+  #prerenderSerial = 0;
   /** Page loads wait on a Space's cookie hydration here; the window never does. */
   readonly #gate = new SessionGate();
   readonly #lastActiveTabBySpace = new Map<string, string>();
@@ -1216,6 +1419,11 @@ export class BrowserController {
    * not undo what the person did since.
    */
   #activationSerial = 0;
+  /**
+   * A tab about to be chosen, drawing while still out of sight (prewarmTab, perf switch `switch-prewarm`): its view
+   * shown under the page in use (`shown`), or its page drawn for a hidden capture. Let go of after a moment unchosen.
+   */
+  #prewarm: { tabId: string; timer: ReturnType<typeof setTimeout>; shown: boolean } | null = null;
   /**
    * Selections waiting on a wake right now (selectTab, #enterGroup, #settleClose's successor): each brings up the tab
    * it was asked for, so the reconcile's own entry into a current space with nothing in use waits for none of them
@@ -1282,6 +1490,14 @@ export class BrowserController {
     source?: Electron.WebContents,
   ) => boolean;
   #lifecycleTimer: NodeJS.Timeout | null = null;
+  /** When each page's view last went out of sight (#settleViewVisible); none while shown, or never shown since made. */
+  readonly #viewHiddenAt = new WeakMap<WebContentsView, number>();
+  /** The out-of-sight spell (its #viewHiddenAt) a page was last trimmed in: once per spell. */
+  readonly #trimmedFor = new WeakMap<WebContentsView, number>();
+  /** A Memory Saver pass is under way (it awaits the kernel): the next sweep does not start another. */
+  #savingMemory = false;
+  /** Pages frozen out of sight (perf flag "tab-freeze"), thawed as their view is shown. */
+  readonly #frozen = new WeakSet<WebContentsView>();
   /** The window has closed (shutdown): its pages are gone and the session written is the last. */
   #shutDown = false;
   /** Whether the session's last write, at shutdown, reached the disk (sessionWritten). */
@@ -1303,7 +1519,8 @@ export class BrowserController {
   /** Captures of pages handed out (deskLiveSource to the shell, liveTabSource to the live share's window), by the captured page's contents. */
   readonly #deskLiveGrants = new PageCaptureGrants(DESK_LIVE_GRANT_MS);
   /**
-   * The grab key is down, as the keyboard last said. A mouse event reaching
+   * The grab key is down — every key of it, Shift and Option both by
+   * default (holdsDeskGrab) — as the keyboard last said. A mouse event reaching
    * `before-mouse-event` carries no modifiers, so the key is followed from
    * the key events instead — the pages' here, the shell's and the utility
    * views' through noteDeskKey — wherever the keyboard happens to be.
@@ -1523,9 +1740,11 @@ export class BrowserController {
         this.#publishOwed = true;
         return;
       }
-      this.#reconcileTabGroups();
+      this.#reconcileOwed = false;
+      probeSection("tabs.reconcile", () => this.#reconcileTabGroups());
       onChange();
     };
+    this.#publishOnly = onChange;
     // Coming back to the window, macOS hands the keyboard to whichever view
     // last held it — a page hidden under the home page or an overlay
     // included. The hand-off runs once that restoration has settled.
@@ -1535,7 +1754,7 @@ export class BrowserController {
       });
     });
     this.#onViewAdded = onViewAdded;
-    this.#tabPreload = tabPreload;
+    this.#tabPreload = tabPreloadOff ? "" : tabPreload;
     this.#onGlanceChange = onGlanceChange;
     this.#onMediaChange = onMediaChange;
     this.#policy = policy;
@@ -1558,6 +1777,8 @@ export class BrowserController {
     // the native fullscreen transition rather than the shell's next frame.
     window.on("resize", () => {
       if (this.#fullscreenTabId !== null) this.#applyLayout();
+      // (The switch: the pages that follow the window are placed now, for its new size — #followedBounds.)
+      else if (RESIZE_MAIN_GEOMETRY && this.#layout.for !== undefined && this.#layout.views.some((view) => view.follow !== undefined)) this.#applyLayout();
     });
     this.#windowFullScreenSettled = window.isFullScreen();
     window.on("enter-full-screen", () => {
@@ -1635,6 +1856,7 @@ export class BrowserController {
     this.#tabs.clear();
     this.#glance = null;
     this.#hiddenGlances.clear();
+    this.#warmTab?.dispose();
     for (const page of pages) if (!page.isDestroyed()) page.close();
   }
 
@@ -2221,7 +2443,31 @@ export class BrowserController {
     this.persistSession();
   }
 
+  /**
+   * The session saved once a burst of changes is over — what publishing asks for, many times a second while pages
+   * load — rather than rebuilt for every publish: built and written together a moment after the first change, which
+   * is when the store's own timer wrote it before (tab-session-store.ts WRITE_DELAY_MS). (perfFlag
+   * "lazy-session-save"; off, every publish rebuilds the session and the store writes it 120 ms later, as before.)
+   */
+  persistSessionSoon(): void {
+    if (!this.#lazySessionSave) {
+      this.persistSession();
+      return;
+    }
+    if (this.#persistTimer !== null || this.#shutDown) return;
+    this.#persistTimer = setTimeout(() => {
+      this.#persistTimer = null;
+      this.persistSession();
+      this.#tabSessionStore.flush();
+    }, SESSION_SAVE_DELAY_MS);
+    this.#persistTimer.unref?.();
+  }
+
   persistSession(): void {
+    if (this.#persistTimer !== null) {
+      clearTimeout(this.#persistTimer);
+      this.#persistTimer = null;
+    }
     if (this.#shutDown) return;
     for (const id of this.#pageResume.keys()) if (this.#tabInfo(id) === null) this.#pageResume.delete(id);
     const spaces: DurableTabSession["spaces"] = {};
@@ -2250,7 +2496,7 @@ export class BrowserController {
         ...(currentGroup === undefined ? {} : { currentGroupId: currentGroup.id }),
       };
     }
-    this.#tabSessionStore.save({ version: TAB_SESSION_VERSION, spaces });
+    probeSection("tabs.sessionSave", () => this.#tabSessionStore.save({ version: TAB_SESSION_VERSION, spaces }));
   }
 
   /**
@@ -2554,19 +2800,152 @@ export class BrowserController {
   #suspendIdleTabs(now = Date.now()): void {
     for (const tab of this.#tabs.values()) {
       const { kind, lastActiveAt, spaceId, anchorId, linkedAnchorId, forcedFocus } = tab.info;
+      // Idle since it was chosen — or, since 2026-12-09, since it went out of sight, if later (IDLE_FROM_HIDDEN).
+      const outOfSight = IDLE_FROM_HIDDEN ? this.#outOfSightSince(tab, now) : lastActiveAt;
       if (
         kind !== "human" ||
         // An agent's hidden tab closes with its conversation instead: it is never activated, so it would look idle while in use.
         tab.info.hiddenFor !== undefined ||
         // Kept running in the background on purpose.
         forcedFocus === true ||
-        now - lastActiveAt < TAB_IDLE_SUSPEND_MS ||
+        outOfSight === null ||
+        now - Math.max(lastActiveAt, outOfSight) < TAB_IDLE_SUSPEND_MS ||
         (anchorId !== null && this.#isFavoriteAnchor(spaceId, anchorId)) ||
         // (A favorite's page brought into a space is still the favorite's: kept as awake as its own page would be.)
         (linkedAnchorId !== undefined && this.#isFavoriteAnchor(spaceId, linkedAnchorId))
       )
         continue;
       void this.suspendTab(tab.info.id);
+    }
+    if (MEMORY_SAVER) void this.#saveMemory();
+    if (TAB_TRIM) void this.#trimOutOfSight(now);
+    if (TAB_FREEZE) this.#freezeOutOfSight(now);
+  }
+
+  /**
+   * Each tab out of sight for FREEZE_HIDDEN_MS is frozen (tab-rest.ts
+   * freezePage) — not one on the desk, even covered, whose still main may
+   * take, nor one anything is heard from or held for.
+   */
+  #freezeOutOfSight(now: number): void {
+    for (const tab of this.#tabs.values()) {
+      if (this.#frozen.has(tab.view) || !this.#restsForMemory(tab)) continue;
+      const since = this.#outOfSightSince(tab, now);
+      if (since === null || now - since < FREEZE_HIDDEN_MS || tab.info.loading) continue;
+      this.#frozen.add(tab.view);
+      freezePage(tab.view.webContents);
+    }
+  }
+
+  /**
+   * Since when a live tab's page has been out of sight, or null while it is
+   * shown — the tab in use, a window on the desk, a pane. Recorded as its view
+   * goes down (#settleViewVisible); a view never shown since it was made (a
+   * tab opened behind) counts from when it was chosen or made.
+   */
+  #outOfSightSince(tab: ManagedTab, now: number): number | null {
+    const tabId = tab.info.id;
+    if (tab.view.getVisible()) {
+      this.#viewHiddenAt.delete(tab.view);
+      return null;
+    }
+    if (this.#visibleTabIds().includes(tabId) || this.#layout.views.some((view) => view.tabId === tabId) || this.#desk?.tabIds.includes(tabId) === true) {
+      // Part of what is shown with its view down (a desk window minimized, or wholly covered): in sight as far as
+      // resting goes, and its view makes no change when the desk is left — so the clock is kept at now, and runs
+      // from the last look at which the desk still held it.
+      this.#viewHiddenAt.set(tab.view, now);
+      return null;
+    }
+    return Math.min(now, this.#viewHiddenAt.get(tab.view) ?? tab.info.lastActiveAt);
+  }
+
+  /**
+   * Whether Memory Saver may put a tab to sleep, or trim it: a person's tab
+   * the idle rule could take too (nothing playing, shared, captured, held,
+   * forced awake, or a favorite's), and nothing heard from it now.
+   */
+  #restsForMemory(tab: ManagedTab): boolean {
+    const { info } = tab;
+    const contents = tab.view.webContents;
+    return !(
+      info.kind !== "human" ||
+      info.hiddenFor !== undefined ||
+      info.forcedFocus === true ||
+      (info.anchorId !== null && this.#isFavoriteAnchor(info.spaceId, info.anchorId)) ||
+      (info.linkedAnchorId !== undefined && this.#isFavoriteAnchor(info.spaceId, info.linkedAnchorId)) ||
+      this.#media.has(info.id) ||
+      this.#screenShares.has(info.id) ||
+      this.#capturingTabs.has(info.id) ||
+      this.#liveHeld.has(info.id) ||
+      this.#extensionHeld.has(info.id) ||
+      this.#waking.has(info.id) ||
+      this.#wakeInFlight.has(info.id) ||
+      contents.isDestroyed() ||
+      contents.isCurrentlyAudible() ||
+      contents.isDevToolsOpened()
+    );
+  }
+
+  /** The tabs Memory Saver may put to sleep, with what each would give back (its own renderer's working set; 0 when shared). */
+  #restingTabs(now: number): RestingTab[] {
+    const perProcess = new Map<number, number>();
+    for (const contents of electronWebContents.getAllWebContents()) {
+      if (contents.isDestroyed()) continue;
+      const pid = contents.getOSProcessId();
+      perProcess.set(pid, (perProcess.get(pid) ?? 0) + 1);
+    }
+    const workingSet = new Map(app.getAppMetrics().map((metric) => [metric.pid, metric.memory.workingSetSize * 1024]));
+    const resting: RestingTab[] = [];
+    for (const tab of this.#tabs.values()) {
+      if (!this.#restsForMemory(tab)) continue;
+      const hiddenSince = this.#outOfSightSince(tab, now);
+      if (hiddenSince === null) continue;
+      const pid = tab.view.webContents.getOSProcessId();
+      resting.push({ tabId: tab.info.id, hiddenSince, weight: pid > 0 && perProcess.get(pid) === 1 ? (workingSet.get(pid) ?? 0) : 0 });
+    }
+    return resting;
+  }
+
+  /**
+   * Memory Saver (tab-rest.ts): under memory pressure — or with many tabs
+   * out of sight — the heaviest of them go to sleep well before the idle
+   * rule's hour, as suspendTab puts any tab to sleep: its stack, scroll and
+   * what was typed kept, its row saying it sleeps.
+   */
+  async #saveMemory(): Promise<void> {
+    if (this.#savingMemory || this.#shutDown) return;
+    this.#savingMemory = true;
+    try {
+      // A spec runs at the pressure it names, else at none: the machine's own would make specs flaky.
+      const e2e = process.env["PISTACHIO_E2E"] === "1";
+      const forced = e2e ? Number(process.env["PISTACHIO_E2E_PRESSURE"]) : NaN;
+      const level = forced === 1 || forced === 2 || forced === 4 ? forced : e2e ? null : await readPressureLevel();
+      if (this.#shutDown) return;
+      for (const tabId of tabsToSleep(this.#restingTabs(Date.now()), level, Date.now())) await this.suspendTab(tabId);
+    } finally {
+      this.#savingMemory = false;
+    }
+  }
+
+  /**
+   * A page died of memory where it was shown, and is about to be loaded
+   * again: first the heaviest tabs out of sight go to sleep, however briefly
+   * out of sight, so it is not loaded back into the same full machine.
+   */
+  #relieveMemory(exceptTabId: string): void {
+    const resting = this.#restingTabs(Date.now()).filter((tab) => tab.tabId !== exceptTabId);
+    resting.sort((a, b) => b.weight - a.weight || a.hiddenSince - b.hiddenSince);
+    for (const tab of resting.slice(0, 3)) void this.suspendTab(tab.tabId);
+  }
+
+  /** Each tab out of sight for TRIM_HIDDEN_MS is asked once per spell to give memory back (tab-rest.ts trimPage). */
+  async #trimOutOfSight(now: number): Promise<void> {
+    for (const tab of [...this.#tabs.values()]) {
+      if (this.#shutDown || !this.#restsForMemory(tab)) continue;
+      const since = this.#outOfSightSince(tab, now);
+      if (since === null || now - since < TRIM_HIDDEN_MS || this.#trimmedFor.get(tab.view) === since) continue;
+      this.#trimmedFor.set(tab.view, since);
+      await trimPage(tab.view.webContents);
     }
   }
 
@@ -3046,21 +3425,7 @@ export class BrowserController {
       return;
     }
     if (command.type === "print") {
-      const verdict = this.#actionVerdict(tab, "print");
-      this.#recordPolicy(
-        tab,
-        "print",
-        verdict.decision,
-        verdict.source,
-        verdict.reason,
-      );
-      if (verdict.decision === "allow") {
-        await new Promise<void>((resolve) =>
-          tab.view.webContents.print({ printBackground: true }, () =>
-            resolve(),
-          ),
-        );
-      }
+      await this.#printPage(tab);
       return;
     }
     if (command.type === "clearDownloads") {
@@ -3408,7 +3773,7 @@ export class BrowserController {
     const placement = this.#layout.views.find(
       ({ tabId }) => tabId === this.#activeTabId,
     );
-    return placement === undefined ? null : { ...placement.bounds };
+    return placement === undefined ? null : { ...this.#followedBounds(placement).bounds };
   }
 
   /** Accept a report only from the real WebContents of a managed human tab. */
@@ -4329,6 +4694,25 @@ export class BrowserController {
     };
   }
 
+  /**
+   * A web page's view in a Profile's session (#createManagedTab), before what one tab adds (a file's scripts off, an
+   * agent's WebAuth off): the person's get the tab preload. A warm view (`warm-tab-view`) is made with exactly these.
+   */
+  #webTabPreferences(partition: string, kind: BrowserTabInfo["kind"]): WebPreferences {
+    return {
+      partition,
+      // In every frame, not only the top one: Shields protect each frame
+      // from its first script (preload/tab.ts runs the rest top-only).
+      ...(kind === "human" && this.#tabPreload !== ""
+        ? { preload: this.#tabPreload, nodeIntegrationInSubFrames: true, additionalArguments: tabPreloadArguments() }
+        : {}),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    };
+  }
+
   /** The page a tab shows when nothing chose one: Settings → General → Home page. */
   #homeUrl(): string {
     return this.#settings().general.homeUrl;
@@ -4680,37 +5064,39 @@ export class BrowserController {
     if (extensionId !== null && options.history !== undefined && options.history !== null && options.history.entries.some((entry) => !onExtensionOrigin(extensionId, entry.url))) {
       options = { ...options, history: null };
     }
-    const view = new WebContentsView({
-      webPreferences:
-        extensionView !== null
-          ? {
-              partition,
-              preload: extensionView.preload,
-              // Its frames get no preload: the API is the page's, never a frame's inside it.
-              nodeIntegrationInSubFrames: false,
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true,
-              spellcheck: false,
-              webviewTag: false,
-            }
-          : {
-              partition,
-              // In every frame, not only the top one: Shields protect each frame
-              // from its first script (preload/tab.ts runs the rest top-only).
-              ...(options.kind === "human" && this.#tabPreload !== ""
-                ? { preload: this.#tabPreload, nodeIntegrationInSubFrames: true }
-                : {}),
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true,
-              spellcheck: true,
-              ...(files ? { javascript: false } : {}),
-              ...(options.kind === "agent"
-                ? { disableBlinkFeatures: "WebAuth" }
-                : {}),
-            },
-    });
+    const webPreferences: WebPreferences =
+      extensionView !== null
+        ? {
+            partition,
+            preload: extensionView.preload,
+            // Its frames get no preload: the API is the page's, never a frame's inside it.
+            nodeIntegrationInSubFrames: false,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            spellcheck: false,
+            webviewTag: false,
+          }
+        : {
+            ...this.#webTabPreferences(partition, options.kind),
+            ...(files ? { javascript: false } : {}),
+            ...(options.kind === "agent"
+              ? { disableBlinkFeatures: "WebAuth" }
+              : {}),
+          };
+    // A fresh web page of the person's starts on the renderer kept running for its Profile (`warm-tab-view`): never a
+    // restored or woken page (its stack is restored into an empty view), a file, an extension's page or the home page.
+    const warm =
+      this.#warmTab !== null &&
+      extensionView === null &&
+      options.kind === "human" &&
+      !files &&
+      options.restoredInfo === undefined &&
+      (options.history ?? null) === null &&
+      /^https?:/iu.test(url)
+        ? this.#warmTab.take(webPreferences)
+        : null;
+    const view = warm ?? new WebContentsView({ webPreferences });
     const appearance = this.#settings().appearance;
     const dark =
       appearance.scheme === "dark" ||
@@ -4784,8 +5170,10 @@ export class BrowserController {
     // destroys the page a line before it deletes the tab, and is not the page's own.
     view.webContents.once("destroyed", () => {
       queueMicrotask(() => {
-        if (this.#tabs.get(id) !== tab || this.#closing.has(id)) return;
-        const detached = this.#detachTab(id, tab, tab.history);
+        // (By the tab's id as it is now: a prerendered page swapped into a tab answers to that tab's — #swapInPrerender.)
+        const tabId = info.id;
+        if (this.#tabs.get(tabId) !== tab || this.#closing.has(tabId)) return;
+        const detached = this.#detachTab(tabId, tab, tab.history);
         if (detached !== null) void this.#settleClose(detached);
       });
     });
@@ -4813,6 +5201,8 @@ export class BrowserController {
       tabGroupOf([...this.#tabGroups.values()], id)?.id === this.currentGroupId(info.spaceId);
     if (!hidden && options.restoredInfo === undefined && (options.activate || joinedCurrent)) this.#activateTab(id);
     const refresh = this.#wireManagedTab(tab);
+    // Its Profile's session is ready (above) and in use: the next fresh tab of it may start on a warm renderer.
+    if (this.#warmTab !== null && extensionId === null && info.kind === "human") this.#warmTab.prepare(this.#webTabPreferences(partition, "human"));
     // A tab waking from suspension takes its forced focus back up — and, out on the desk, its mask.
     if (info.forcedFocus === true) void this.#applyForcedFocus(tab).catch(() => undefined);
     if (this.#desk?.masks?.some((page) => page.tabId === id) === true) this.#syncDeskMasks(this.#desk.masks);
@@ -4871,6 +5261,538 @@ export class BrowserController {
   }
 
   /**
+   * The address bar's active row changed — as the person types or steers — so
+   * the connection its address will need is opened now, before ↵
+   * (`preconnect-typed`, ./navigation-warmup.ts). `tabId`: the page it would
+   * load in, or null for a new tab in the space in front: that Profile's
+   * session either way, and only one a page already uses — a session no view
+   * has used yet may not have its Profile's proxy rules in place
+   * (`prepareSpaceSession`), and nothing may leave it direct.
+   */
+  warmAddress(tabId: string | null, url: string, likely = false): void {
+    if (typeof url !== "string") return;
+    if (url === "") {
+      // The row that held an address holds it no longer: an address still waiting out its moment is not loaded. (A
+      // page already loading out of sight is left to ↵, which may be what closed the bar, or to its own time limit.)
+      if (likely && this.#prerenderCandidate !== null && this.#prerenderCandidate.tabId === tabId) {
+        clearTimeout(this.#prerenderCandidate.timer);
+        this.#prerenderCandidate = null;
+      }
+      return;
+    }
+    const tab = tabId === null ? undefined : this.#tabs.get(tabId);
+    // (A tab named and gone meanwhile: its Profile is not the one in front's to stand in for.)
+    if (tabId !== null && tab === undefined) return;
+    if (tab !== undefined && (tab.info.kind !== "human" || tab.extensionId !== null || tab.files)) return;
+    // An address the person typed or visited, held a moment over a page of theirs: loaded already, out of sight.
+    if (likely && tab !== undefined && this.#prerenderTyped) this.#considerPrerender(tab, url);
+    if (!this.#warmTyped) return;
+    const spaceId = tab?.info.spaceId ?? this.activeSpaceId();
+    const user =
+      tab ??
+      [...this.#tabs.values()].find(
+        (candidate) => candidate.info.spaceId === spaceId && candidate.info.kind === "human" && candidate.extensionId === null && !candidate.view.webContents.isDestroyed(),
+      );
+    if (user === undefined || user.view.webContents.isDestroyed()) return;
+    this.#warmNavigation(user.view.webContents.session, url, "typed");
+  }
+
+  /**
+   * `prerender-typed` (./navigation-warmup.ts; off by default): the address
+   * bar's row has led to the same typed or visited address for a moment, so
+   * it is loaded now in a hidden tab of the same Profile — muted, unlisted,
+   * opening nothing, laid out at the pane's size — and ↵ in that tab swaps
+   * that page in (#activatePrerender) instead of starting the load. One at a
+   * time, gone unused after PRERENDER_KEEP_MS or as soon as the tab loads
+   * anything else. Never in an identity Profile, never the site the tab is on
+   * or has been on (its session storage lives in this view, and a new view
+   * starts with none), never an address that reads like an action (sign out,
+   * delete, pay, a file), never while the machine is short of memory.
+   */
+  #considerPrerender(tab: ManagedTab, rawUrl: string): void {
+    const url = normalizeNavigation(rawUrl, this.#settings().search.webProvider);
+    const live = this.#prerender;
+    if (live !== null && live.url === url && live.sourceTabId === tab.info.id) {
+      clearTimeout(live.expires);
+      live.expires = setTimeout(() => this.#dropPrerender(), PRERENDER_KEEP_MS);
+      return;
+    }
+    if (this.#prerenderCandidate?.url === url && this.#prerenderCandidate.tabId === tab.info.id) return;
+    clearTimeout(this.#prerenderCandidate?.timer);
+    const tabId = tab.info.id;
+    this.#prerenderCandidate = {
+      url,
+      tabId,
+      timer: setTimeout(() => {
+        this.#prerenderCandidate = null;
+        void this.#startPrerender(tabId, url);
+      }, PRERENDER_SETTLE_MS),
+    };
+  }
+
+  #mayPrerender(tab: ManagedTab, url: string): boolean {
+    if (tab.info.kind !== "human" || tab.info.hiddenFor !== undefined || tab.extensionId !== null || tab.files || tab.view.webContents.isDestroyed()) return false;
+    if (this.#spaceStore.get(tab.info.spaceId)?.egressPolicy === "identity") return false;
+    const contents = tab.view.webContents;
+    // Every entry of the page's own stack, forward ones too: each site in it may keep session storage in this view.
+    const stack = contents.navigationHistory.getAllEntries().map((entry) => entry.url);
+    if (!mayPrerenderAddress(url, contents.getURL(), stack, isCrossSite)) return false;
+    // (Shields' own no — a Security list's — is null; no Shields at all is the address as it is.)
+    const shields = this.#hooks.shields;
+    return shields?.navigationTarget === undefined || shields.navigationTarget(url) !== null;
+  }
+
+  async #startPrerender(tabId: string, url: string): Promise<void> {
+    const tab = this.#tabs.get(tabId);
+    if (tab === undefined || !this.#mayPrerender(tab, url)) return;
+    const serial = ++this.#prerenderSerial;
+    // A whole renderer nobody may look at: never while the machine is short of memory. (A spec runs at the pressure it
+    // names, as Memory Saver's sweep does.)
+    const e2e = process.env["PISTACHIO_E2E"] === "1";
+    const forced = e2e ? Number(process.env["PISTACHIO_E2E_PRESSURE"]) : NaN;
+    const level = forced === 1 || forced === 2 || forced === 4 ? forced : e2e ? null : await readPressureLevel();
+    // (Overtaken while the kernel was asked: another address named, or the tab loaded something itself.)
+    if (!prerenderAllowedAt(level) || serial !== this.#prerenderSerial || this.#tabs.get(tabId) !== tab) return;
+    this.#dropPrerender();
+    const pending: PendingPrerender = {
+      url,
+      tabId: null,
+      sourceTabId: tabId,
+      partition: tab.partition,
+      startedAt: Date.now(),
+      expires: setTimeout(() => this.#dropPrerender(), PRERENDER_KEEP_MS),
+      committed: false,
+      failed: false,
+      activating: false,
+      emulated: false,
+      parked: [],
+    };
+    this.#prerender = pending;
+    let id: string;
+    try {
+      id = await this.#createManagedTab({ url, kind: "human", runId: null, activate: false, spaceId: tab.info.spaceId, unlisted: true, hiddenFor: PRERENDER_OWNER, awaitLoad: false, muted: true });
+    } catch {
+      if (this.#prerender === pending) this.#dropPrerender();
+      return;
+    }
+    if (this.#prerender !== pending) {
+      void this.closeTab(id, { force: true });
+      return;
+    }
+    pending.tabId = id;
+    const page = this.#tabs.get(id);
+    if (page === undefined) return;
+    const contents = page.view.webContents;
+    // Its document asks for the tab's zoom as it starts (IPC.tabZoomGet), not for 1: laid out once, at the zoom it is
+    // shown at.
+    const zoom = this.#tabZoom.get(tabId);
+    if (zoom !== undefined) this.#tabZoom.set(id, zoom);
+    // A hidden view's size never reaches its renderer, which lays the page out at 0×0 (measured: innerWidth 0 until
+    // shown). The pane's size goes to it as an emulated viewport, as a desk window's page is held at a size
+    // (#applyDeskZoom) — on every document it commits, a new one possibly another renderer's — and comes off once the
+    // page is shown (#swapInPrerender).
+    const bounds = tab.view.getBounds();
+    if (bounds.width > 1 && bounds.height > 1) page.view.setBounds(bounds);
+    contents.on("did-navigate", () => {
+      if (this.#prerender !== pending) return;
+      pending.committed = true;
+      if (bounds.width <= 1 || bounds.height <= 1 || contents.isDestroyed() || contents.isCrashed()) return;
+      contents.enableDeviceEmulation({
+        screenPosition: "desktop",
+        screenSize: { width: 0, height: 0 },
+        viewPosition: { x: 0, y: 0 },
+        deviceScaleFactor: 0,
+        viewSize: { width: bounds.width, height: bounds.height },
+        scale: 1,
+      });
+      pending.emulated = true;
+    });
+    contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3 && this.#prerender === pending) pending.failed = true;
+    });
+    // Muted, but playing to nobody all the same: what it starts waits for it to be shown (#swapInPrerender).
+    contents.on("dom-ready", () => {
+      if (this.#prerender !== pending || contents.isDestroyed()) return;
+      void contents.executeJavaScriptInIsolatedWorld(PRERENDER_MEDIA_WORLD, [{ code: PRERENDER_MEDIA_HOLD }]).catch(() => undefined);
+    });
+    // Its timers and frames at full speed, unseen: its work is done before it is wanted.
+    contents.setBackgroundThrottling(false);
+  }
+
+  #dropPrerender(): void {
+    const pending = this.#prerender;
+    this.#prerender = null;
+    if (pending === null) return;
+    this.#prerenderSerial += 1;
+    clearTimeout(pending.expires);
+    for (const request of pending.parked.splice(0)) request.refuse();
+    if (pending.tabId === null) return;
+    this.#tabZoom.delete(pending.tabId);
+    if (this.#tabs.get(pending.tabId)?.info.hiddenFor === PRERENDER_OWNER) void this.closeTab(pending.tabId, { force: true });
+  }
+
+  /**
+   * A navigation of `tabId` that did not use the prerendered page: the page,
+   * or the address about to be prerendered, was for it, and is wanted no
+   * more — the tab is loading for itself (the same address, a second time,
+   * if it was not ready to be swapped in).
+   */
+  #forgoPrerender(tabId: string): void {
+    if (this.#prerenderCandidate?.tabId === tabId) {
+      clearTimeout(this.#prerenderCandidate.timer);
+      this.#prerenderCandidate = null;
+    }
+    this.#prerenderSerial += 1;
+    if (this.#prerender?.sourceTabId === tabId) this.#dropPrerender();
+  }
+
+  /**
+   * ↵ on the prerendered address, in the tab that named it: the hidden tab's
+   * page takes the place of `tab`'s — under `tab`'s id, in its row, group,
+   * space and desk window, at its place among the views — and the old page
+   * goes as a navigation would have taken it: asked first (its beforeunload
+   * may keep it, and the tab then stays as it was, as when it refuses a
+   * navigation), its pagehide and unload run, and what it held is let go.
+   * A page whose server has not answered yet keeps the old page up until it
+   * has, as a navigation's paint holding would — and one that has not after
+   * PRERENDER_COMMIT_WAIT_MS is given up for a plain load. False (the caller loads as
+   * usual) when there is no such page, or when something holds on to this
+   * tab's view: a live share, an extension's recording, a screen share,
+   * forced focus, fullscreen, a Glance.
+   */
+  async #activatePrerender(tab: ManagedTab, url: string): Promise<boolean> {
+    const pending = this.#prerender;
+    if (pending === null || pending.url !== url || pending.sourceTabId !== tab.info.id || pending.partition !== tab.partition || pending.tabId === null) return false;
+    const page = this.#tabs.get(pending.tabId);
+    const id = tab.info.id;
+    const usable = (): boolean =>
+      page !== undefined &&
+      this.#prerender === pending &&
+      this.#tabs.get(id) === tab &&
+      page.info.hiddenFor === PRERENDER_OWNER &&
+      page.info.crashed === undefined &&
+      !page.view.webContents.isDestroyed() &&
+      !tab.view.webContents.isDestroyed() &&
+      !this.#liveHeld.has(id) &&
+      !this.#extensionHeld.has(id) &&
+      !this.#screenShares.has(id) &&
+      tab.info.forcedFocus !== true &&
+      this.#fullscreenTab() !== tab &&
+      this.#glance === null &&
+      !pending.failed &&
+      // (The tab may have been somewhere since the address was named.)
+      this.#mayPrerender(tab, url);
+    // (↵ again while the first one waits for the page: that page is coming.)
+    if (pending.activating) return true;
+    if (!usable() || page === undefined) return false;
+    clearTimeout(pending.expires);
+    pending.expires = setTimeout(() => this.#dropPrerender(), PRERENDER_KEEP_MS);
+    if (!pending.committed) {
+      // Its server has not answered: the page in the tab stays up meanwhile, as a navigation's would.
+      pending.activating = true;
+      const contents = page.view.webContents;
+      const own = tab.view.webContents;
+      const outcome = await new Promise<"commit" | "fail" | "late" | "overtaken">((resolve) => {
+        const done = (value: "commit" | "fail" | "late" | "overtaken"): void => {
+          clearTimeout(timer);
+          contents.removeListener("did-navigate", onCommit);
+          contents.removeListener("did-fail-load", onFail);
+          contents.removeListener("destroyed", onGone);
+          if (!own.isDestroyed()) own.removeListener("did-start-navigation", onOwn);
+          resolve(value);
+        };
+        const onCommit = (): void => done("commit");
+        const onFail = (_event: ElectronEvent, code: number, _description: string, _url: string, isMainFrame: boolean): void => {
+          if (isMainFrame && code !== -3) done("fail");
+        };
+        const onGone = (): void => done("fail");
+        const onOwn = (details: { isMainFrame: boolean; isSameDocument: boolean }): void => {
+          if (details.isMainFrame && !details.isSameDocument) done("overtaken");
+        };
+        const timer = setTimeout(() => done("late"), PRERENDER_COMMIT_WAIT_MS);
+        contents.on("did-navigate", onCommit);
+        contents.on("did-fail-load", onFail);
+        contents.once("destroyed", onGone);
+        own.on("did-start-navigation", onOwn);
+      });
+      pending.activating = false;
+      // The tab went somewhere itself meanwhile (a link, Back): that overtakes this ↵, as a later load overtakes a load.
+      if (outcome === "overtaken") return true;
+      // Failed: loaded as usual, to its error page with the tab's Back.
+      if (outcome === "fail" || !usable()) return false;
+      if (outcome === "late") {
+        // Its server is slow, and what it will answer is not known yet: a download, or a 204, replaces no page — and
+        // this tab's would already have been let go for it. Loaded as usual instead, in the tab's own view, which keeps
+        // its page until the answer is a document (the page loading out of sight goes: one load of the address).
+        this.#dropPrerender();
+        return false;
+      }
+    }
+    // The page being left is let go of as a navigation lets go of it. Its stack and sound are read while it is there.
+    const prior = joinTabHistory(tab.priorHistory ?? null, swapTabHistory(tab.view.webContents, true, true));
+    const muted = tab.view.webContents.isAudioMuted();
+    // (Held here: a view whose page is gone reports no webContents at all.)
+    const oldContents = tab.view.webContents;
+    this.#prerender = null;
+    clearTimeout(pending.expires);
+    const gone = await this.#confirmUnload(tab, () => this.#swapInPrerender(tab, oldContents, page, pending, prior, muted), { ask: false, waitMs: PRERENDER_UNLOAD_WAIT_MS });
+    if (!gone) {
+      // It refused to be left (its beforeunload): the tab stays on it, as a navigation it refused leaves it — and the
+      // prerendered page goes.
+      this.#prerender = pending;
+      this.#dropPrerender();
+    }
+    return true;
+  }
+
+  /**
+   * The swap itself (#activatePrerender), in the moment the old page is gone:
+   * nothing else may see the tab without a page in between.
+   */
+  #swapInPrerender(old: ManagedTab, oldContents: WebContents, page: ManagedTab, pending: PendingPrerender, prior: TabHistory | null, muted: boolean): void {
+    const id = old.info.id;
+    const hiddenId = page.info.id;
+    const contents = page.view.webContents;
+    this.#pageDrags.forget(oldContents.id);
+    this.#tabZoom.delete(hiddenId);
+    // The hidden tab becomes this one: same object, so every listener wired to it follows. Into the map and the window
+    // first, as a closed tab leaves them first (#detachTab): what follows may lay the window out, and the old view's
+    // page is gone — it reports no webContents at all.
+    this.#tabs.delete(hiddenId);
+    const info = page.info;
+    const shown = { url: info.url, title: info.title, faviconUrl: info.faviconUrl, appIconUrl: info.appIconUrl };
+    Object.assign(info, old.info, shown, { loading: contents.isLoading(), canGoBack: prior !== null, canGoForward: false, lifecycle: "live", lastActiveAt: Date.now() });
+    delete info.hiddenFor;
+    delete info.crashed;
+    page.priorHistory = prior;
+    page.history = joinTabHistory(prior, swapTabHistory(contents, false, false));
+    this.#tabs.set(id, page);
+    // In the old page's place among the views (a desk's windows overlap), then the old one out of the window.
+    const at = this.#window.contentView.children.indexOf(old.view);
+    if (at !== -1) this.#window.contentView.addChildView(page.view, at);
+    old.view.setVisible(false);
+    this.#window.contentView.removeChildView(old.view);
+    // (Gone already, unless its renderer never answered its beforeunload: then closed the plain way.)
+    if (!oldContents.isDestroyed()) oldContents.close();
+    // What the old document held goes, as a navigation's start takes it (did-start-navigation, did-navigate).
+    this.#removeMedia(id);
+    this.#cancelPermissionsForTab(id);
+    this.#cancelPasskeysForTab(id);
+    this.#passkeySupport.delete(id);
+    this.#capturingTabs.delete(id);
+    this.#endScreenShare(id);
+    if (this.#findSession?.tabId === id) this.#findSession = null;
+    if (this.#smartFind?.tabId === id) this.#endSmartFind();
+    this.#glow.delete(id);
+    this.#forgetWake(id);
+    if (!contents.isDestroyed()) {
+      contents.setAudioMuted(muted);
+      contents.setBackgroundThrottling(true);
+      void contents.executeJavaScriptInIsolatedWorld(PRERENDER_MEDIA_WORLD, [{ code: PRERENDER_MEDIA_RELEASE }]).catch(() => undefined);
+    }
+    // The tab's own zoom (#tabZoom): its document asked for it as it started; said again in case it changed since.
+    const zoom = this.#tabZoom.get(id);
+    if (zoom !== undefined && zoom !== 1 && this.#zoomsOwnPage(page) && !contents.isDestroyed()) contents.send(IPC.tabZoom, zoom);
+    // The person's page from here on: archived (a visit is recorded once it is seen, watchtower's tick), heard,
+    // Chrome extensions told of it in its place.
+    this.#hooks.onArchiveTab?.(id, contents);
+    this.#hooks.onPageReplaced?.(id);
+    const chromeContents = this.#chromeTabContents(page);
+    if (chromeContents !== null) {
+      this.#hooks.chromeTabs!.added(id, chromeContents, info.url);
+      if (id === this.#activeTabId) this.#hooks.chromeTabs!.selected(id, chromeContents);
+    }
+    const zoomed = this.#desk?.zoomed?.some((entry) => entry.tabId === id) === true;
+    const masked = this.#desk?.masks?.some((entry) => entry.tabId === id) === true;
+    if (masked) this.#syncDeskMasks(this.#desk!.masks!);
+    if (zoomed) this.#syncDeskZooms(this.#desk!.zoomed!);
+    this.#applyLayout();
+    // The pane's size reaches the renderer through the compositor now it is shown; the emulated one comes off once it
+    // has (a desk zoom or mask holds its own instead).
+    if (pending.emulated && !zoomed && !masked) {
+      setTimeout(() => {
+        if (contents.isDestroyed() || contents.isCrashed() || this.#tabs.get(id) !== page || this.#deskZooms.has(id) || this.#desk?.masks?.some((entry) => entry.tabId === id) === true) return;
+        contents.disableDeviceEmulation();
+      }, PRESENTATION_RELEASE_MS);
+    }
+    // What it asked for out of sight is asked now, of the person, as if it had just asked.
+    for (const request of pending.parked.splice(0)) request.replay();
+    if (id === this.#activeTabId) this.#emitBrowserControls();
+    this.#onChange();
+  }
+
+  /**
+   * Back past the start of a swapped-in page's own stack (ManagedTab.priorHistory): the tab wakes on the joined stack at
+   * the page before — loaded as Back would have loaded it, its scroll and form state with it. The page being left is
+   * asked first, as Back asks it.
+   */
+  async #backPastPrerender(tab: ManagedTab): Promise<void> {
+    const prior = tab.priorHistory ?? null;
+    if (prior === null) return;
+    const id = tab.info.id;
+    const joined = joinTabHistory(prior, swapTabHistory(tab.view.webContents, true, false));
+    if (joined === null) return;
+    const wasActive = this.#activeTabId === id;
+    // (Held here: a view whose page is gone reports no webContents at all.)
+    const contents = tab.view.webContents;
+    let left = false;
+    const gone = await this.#confirmUnload(
+      tab,
+      () => {
+        if (this.#tabs.get(id) !== tab) return;
+        left = true;
+        // Out of the map and the window first (#detachTab's order): the view's page is gone.
+        this.#tabs.delete(id);
+        // Named for the page it wakes on (its document may set the same title, and a title set again is not news).
+        const before = joined.entries[prior.index];
+        this.#dormantTabs.set(id, {
+          info: { ...tab.info, ...(before !== undefined ? { url: before.url, title: before.title } : {}), loading: false, canGoBack: false, canGoForward: false, lifecycle: "suspended" },
+          history: { entries: joined.entries, index: prior.index },
+        });
+        tab.view.setVisible(false);
+        this.#window.contentView.removeChildView(tab.view);
+        if (!contents.isDestroyed()) contents.close();
+        this.#removeMedia(id);
+        this.#cancelPermissionsForTab(id);
+        this.#cancelPasskeysForTab(id);
+        this.#passkeySupport.delete(id);
+        this.#capturingTabs.delete(id);
+        this.#endScreenShare(id);
+        this.#forgetWake(id);
+      },
+      { ask: false, waitMs: PRERENDER_UNLOAD_WAIT_MS },
+    );
+    if (!gone || !left) return;
+    await this.#ensureLiveTab(id, { awaitLoad: false });
+    if (wasActive) this.#activateTab(id);
+    this.#applyLayout();
+    this.#onChange();
+  }
+
+  /** Warm the connection a top-level GET of `url` would open — where Shields would really send it, or nowhere. */
+  #warmNavigation(target: Session, url: string, why: string): void {
+    if (url.length > 4096 || preconnectOrigin(url) === null) return;
+    const shields = this.#hooks.shields;
+    const real = shields?.navigationTarget === undefined ? url : shields.navigationTarget(url);
+    if (real === null) return;
+    this.#warmer.warm(target, real, why);
+  }
+
+  /**
+   * A person's page warms what its next navigation will need
+   * (./navigation-warmup.ts): a link the pointer rests on for a moment, or
+   * presses (Chromium's own status-bubble address, `update-target-url` — no
+   * preload involved), and, as any navigation of the page starts, the
+   * origins its site needed the last times (and learns them again once the
+   * page has loaded). An agent's hidden tab warms nothing: its input is not
+   * the person's intent.
+   */
+  #wireWarmups(tab: ManagedTab): void {
+    const { info, view } = tab;
+    const contents = view.webContents;
+    if (this.#warmHover || this.#warmPress) {
+      let pointed: string | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const warmLink = (url: string, why: string): void => {
+        if (contents.isDestroyed() || info.hiddenFor !== undefined || this.#tabs.get(info.id) !== tab) return;
+        // A link to the page's own origin rides the connection the page already has.
+        if (preconnectOrigin(url) === preconnectOrigin(contents.getURL())) return;
+        this.#warmNavigation(contents.session, url, why);
+      };
+      contents.on("update-target-url", (_event, url) => {
+        clearTimeout(timer);
+        pointed = url === "" ? null : url;
+        if (pointed === null) return;
+        const target = pointed;
+        if (this.#warmHover) timer = setTimeout(() => warmLink(target, "hover"), LINK_HOVER_WARM_MS);
+      });
+      contents.on("before-mouse-event", (_event, mouse) => {
+        // Only a press that follows the link — the main button (⌘ or ⇧ with it opens the same address elsewhere) or
+        // the middle one. The press that opens the context menu (the other button, or ⌃ with the main one on a Mac)
+        // is somebody copying the address, and nothing is opened to it; nor is a press warmed with its switch off.
+        if (!this.#warmPress || mouse.type !== "mouseDown" || pointed === null || !followsLink(mouse)) return;
+        clearTimeout(timer);
+        warmLink(pointed, "press");
+      });
+      contents.once("destroyed", () => clearTimeout(timer));
+    }
+    const learned = this.#hooks.learnedOrigins;
+    if (this.#warmLearned && learned !== undefined)
+      contents.on("did-start-navigation", (details) => {
+        if (!details.isMainFrame || details.isSameDocument || !this.#learnsOrigins(tab)) return;
+        const shields = this.#hooks.shields;
+        // (Null: Shields stop this navigation, and nothing is opened for a page that will not load.)
+        const target = shields?.navigationTarget === undefined ? details.url : shields.navigationTarget(details.url);
+        if (target === null || preconnectOrigin(target) === null) return;
+        for (const origin of learned.store.predict(tab.partition, target)) {
+          if (this.#hooks.shields?.blocksOrigin?.(origin, target) === true) continue;
+          this.#warmer.warm(contents.session, origin, "learned");
+        }
+      });
+    // Learned for either way of warming them (at the navigation's start, or named on the response).
+    if ((this.#warmLearned || this.#warmLearnedHeader) && learned !== undefined) {
+      let learning: ReturnType<typeof setTimeout> | undefined;
+      contents.on("did-finish-load", () => {
+        clearTimeout(learning);
+        learning = setTimeout(() => void this.#learnOrigins(tab), LEARN_ORIGINS_DELAY_MS);
+      });
+      contents.once("destroyed", () => clearTimeout(learning));
+    }
+  }
+
+  /**
+   * Whether a tab's loads are learned from and warmed by `preconnect-learned`:
+   * not a hidden tab's, not an in-memory session's (it keeps nothing on disk,
+   * so neither does this), and not an identity Profile's — what such a Profile
+   * visits is not written down anywhere it was not already.
+   */
+  #learnsOrigins(tab: ManagedTab): boolean {
+    if (tab.info.hiddenFor !== undefined || !tab.partition.startsWith("persist:")) return false;
+    return this.#spaceStore.get(tab.info.spaceId)?.egressPolicy !== "identity";
+  }
+
+  /**
+   * `preconnect-learned-header`: a person's page is told, on its own response, which origins its site needed early
+   * last time (`Link: <origin>; rel=preconnect`), so the page opens them itself as it commits. A session.preconnect
+   * from main opens a socket keyed to the origin's own site, which the page's subresources — keyed to the page's
+   * site — may not be allowed to share (network state partitioning); a preconnect the page asks for is keyed right.
+   * Main frames only (no other request comes through this process for it), 2xx only.
+   */
+  #wireLearnedHeader(target: Session): void {
+    RequestHub.for(target).onHeadersReceived("learned-preconnect", {
+      priority: HUB_PRIORITY.shields + 10,
+      types: ["mainFrame"],
+      handler: (details, headers) => {
+        const learned = this.#hooks.learnedOrigins;
+        if (learned === undefined || details.statusCode < 200 || details.statusCode > 299 || details.webContentsId === undefined) return;
+        const tab = this.#tabForWebContents(details.webContentsId);
+        if (tab === undefined || !this.#learnsOrigins(tab)) return;
+        const origins = learned.store
+          .predict(tab.partition, details.url)
+          .filter((origin) => this.#hooks.shields?.blocksOrigin?.(origin, details.url) !== true);
+        if (origins.length === 0) return;
+        const key = Object.keys(headers).find((name) => name.toLowerCase() === "link") ?? "Link";
+        headers[key] = [...(headers[key] ?? []), origins.map((origin) => `<${origin}>; rel=preconnect`).join(", ")];
+      },
+    });
+  }
+
+  /** What the page just loaded needed early, from its own Resource Timing, remembered for its site's next load. */
+  async #learnOrigins(tab: ManagedTab): Promise<void> {
+    const learned = this.#hooks.learnedOrigins;
+    const contents = tab.view.webContents;
+    if (learned === undefined || contents.isDestroyed() || !this.#learnsOrigins(tab)) return;
+    const url = contents.getURL();
+    if (preconnectOrigin(url) === null) return;
+    const origins = await contents
+      .executeJavaScriptInIsolatedWorld(RESOURCE_ORIGINS_WORLD, [{ code: resourceOriginsScript() }])
+      .catch(() => null);
+    if (!Array.isArray(origins) || contents.isDestroyed() || contents.getURL() !== url) return;
+    learned.store.record(tab.partition, url, origins.filter((origin): origin is string => typeof origin === "string"));
+    learned.changed();
+  }
+
+  /**
    * The page's app icon (./app-icon.ts), read from its own <link>s in an
    * isolated world, for the desk's dock. A page that does not answer in a
    * moment keeps what it had.
@@ -4913,9 +5835,10 @@ export class BrowserController {
       const wasShellPage = shellPageOf(info.url);
       info.url = view.webContents.getURL() || info.url;
       info.loading = view.webContents.isLoading();
-      info.canGoBack = view.webContents.navigationHistory.canGoBack();
+      info.canGoBack = view.webContents.navigationHistory.canGoBack() || (tab.priorHistory ?? null) !== null;
       info.canGoForward = view.webContents.navigationHistory.canGoForward();
-      tab.history = captureTabHistory(view.webContents, false);
+      // (Past a prerender swap, the page's own stack may be a stack of one: it is still the page after the prior ones.)
+      tab.history = (tab.priorHistory ?? null) === null ? captureTabHistory(view.webContents, false) : joinTabHistory(tab.priorHistory!, swapTabHistory(view.webContents, false, false));
       this.#sendTabDataPolicy(tab);
       if (info.id === this.#activeTabId) this.#emitBrowserControls();
       publish();
@@ -5047,6 +5970,8 @@ export class BrowserController {
         !details.isSameDocument &&
         this.#tabs.get(info.id) === tab
       ) {
+        // The tab went somewhere itself (a link, Back, a reload): what was prerendered for its address bar is not wanted.
+        if (this.#prerender?.sourceTabId === info.id || this.#prerenderCandidate?.tabId === info.id) this.#forgoPrerender(info.id);
         this.#removeMedia(info.id);
         this.#cancelPermissionsForTab(info.id);
         this.#cancelPasskeysForTab(info.id);
@@ -5089,10 +6014,13 @@ export class BrowserController {
     view.webContents.on("dom-ready", () => void this.#readAppIcon(tab));
     view.webContents.on("audio-state-changed", (event) => {
       const media = this.#media.get(info.id);
-      if (media === undefined) return;
+      // A page that goes while it plays — with its window, or closing itself — falls silent on its way out, once its
+      // view has let go of it: what it played leaves with its tab, and there is no page here to ask whether it is muted.
+      const contents = view.webContents as WebContents | undefined;
+      if (media === undefined || contents === undefined) return;
       const wasWatched = watchedVideo(media);
       media.audible = event.audible;
-      media.muted = view.webContents.isAudioMuted() || media.elementMuted;
+      media.muted = contents.isAudioMuted() || media.elementMuted;
       // Unmuted from its tab row: the video is being listened to again.
       if (watchedVideo(media) && !wasWatched) this.#yieldBackgroundVideos(info.id);
       this.#emitMedia();
@@ -5124,6 +6052,7 @@ export class BrowserController {
       // (A live share guest's pointer — heard inside sendLiveInput — is not the host's: it never cancels their ⌥⌘ hold.)
       if (POINTER_INPUT_TYPES.has(input.type) && !this.#liveInput) this.#hooks.onPointerInput?.();
     });
+    if (info.kind === "human" && extensionId === null && !tab.files) this.#wireWarmups(tab);
     this.#installWindowOpenHandler(tab, view.webContents);
     // A page never makes itself a terminal (docs/terminal.md §5): a shell is started by the person, not by a link — nor by
     // a server's redirect, which will-navigate never sees (it saw the address that redirected).
@@ -5164,7 +6093,15 @@ export class BrowserController {
       this.#offerExternalApp(tab, url);
     });
     view.webContents.on("context-menu", (_event, params) => {
-      if (info.kind !== "human" || this.#tabs.get(info.id) !== tab) return;
+      // A Glance's page has the page's menu too. (Until 2026-12-09 it had none at all: the menu was once the one item
+      // "Open Link in Glance", kept from every page outside #tabs — which a Glance's is — and stayed kept from it as
+      // it grew into this one.) What the menu does there is done to the Glance's own page, and what it opens is opened
+      // beside the tab the Glance is over; it has no reader, no Glance of its own, and no extension's items — those
+      // name a tab, which a Glance is not until it is taken in.
+      const inGlance = this.#glance?.tab === tab;
+      if (info.kind !== "human" || (!inGlance && this.#tabs.get(info.id) !== tab)) return;
+      const besideId = inGlance ? this.#glance!.ownerTabId : info.id;
+      const history = view.webContents.navigationHistory;
       // An extension's page: its editing, Reload and Inspect — none of a web page's (save, reader, search, Glance).
       if (extensionId !== null) {
         const template: Electron.MenuItemConstructorOptions[] = [
@@ -5187,8 +6124,8 @@ export class BrowserController {
       const template = buildPageContextMenu(
         params,
         {
-          canGoBack: info.canGoBack,
-          canGoForward: info.canGoForward,
+          canGoBack: inGlance ? history.canGoBack() : info.canGoBack,
+          canGoForward: inGlance ? history.canGoForward() : info.canGoForward,
           copyAllowed: allows("copy"),
           pasteAllowed: allows("paste"),
           downloadAllowed: allows("download"),
@@ -5198,16 +6135,18 @@ export class BrowserController {
           shortcuts: this.#settings().shortcuts,
           searchProvider: this.#settings().search.webProvider,
           fileLinks,
+          ...(inGlance ? { inGlance: true } : {}),
           // Extensions' declared items for this page (held to their Profiles and hosts by main).
-          ...(this.#hooks.extensionMenu === undefined || info.hiddenFor !== undefined ? {} : { extensions: this.#hooks.extensionMenu.items({ ...info }) }),
+          ...(this.#hooks.extensionMenu === undefined || info.hiddenFor !== undefined || inGlance ? {} : { extensions: this.#hooks.extensionMenu.items({ ...info }) }),
         },
         {
-          back: () => void this.goBack(info.id),
-          forward: () => void this.goForward(info.id),
-          reload: () => void this.reload(info.id),
+          // (A Glance's page is no tab to be found by id: its own history and page, directly.)
+          back: () => (inGlance ? history.goBack() : void this.goBack(info.id)),
+          forward: () => (inGlance ? history.goForward() : void this.goForward(info.id)),
+          reload: () => (inGlance ? view.webContents.reload() : void this.reload(info.id)),
           // Beside the page, in its space (as a link it opens itself), not the space in front's by default (2026-10-09).
           openInNewTab: (url) =>
-            void this.createTab(url, { spaceId: info.spaceId, beside: info.id, ...(fileLinks && isLocalFileUrl(url) ? { file: true } : {}) }),
+            void this.createTab(url, { spaceId: info.spaceId, beside: besideId, ...(fileLinks && isLocalFileUrl(url) ? { file: true } : {}) }),
           // (Electron's point is the view's, not the page's: drawn at a zoom, the two differ.)
           openInGlance: (url) =>
             void this.openGlance(
@@ -5222,11 +6161,13 @@ export class BrowserController {
           save: (url) => view.webContents.downloadURL(url),
           savePage: () => void this.#savePage(tab),
           search: (query) =>
-            void this.createTab(searchUrl(query, this.#settings().search.webProvider), { spaceId: info.spaceId, beside: info.id }),
+            void this.createTab(searchUrl(query, this.#settings().search.webProvider), { spaceId: info.spaceId, beside: besideId }),
           lookUp: () => view.webContents.showDefinitionForSelection(),
-          readAloud: (text) => void this.readAloud(text, info),
+          // (Read from a Glance, its card leads to no tab: the Glance is none.)
+          readAloud: (text) => void this.readAloud(text, inGlance ? { ...info, id: null } : info),
           readerView: () => void this.toggleReaderView(info.id),
-          print: () => void this.browserControl({ type: "print" }),
+          // (The page the menu was opened on — a Glance's is not the tab in use, which the toolbar's Print is for.)
+          print: () => void this.#printPage(tab),
           inspect: () => view.webContents.inspectElement(params.x, params.y),
           replaceMisspelling: (word) =>
             view.webContents.replaceMisspelling(word),
@@ -5276,6 +6217,14 @@ export class BrowserController {
       this.#applyLayout();
     });
     return refresh;
+  }
+
+  /** Print a page — a tab's, or a Glance's — if the policy lets it leave that way; the verdict is recorded either way. */
+  async #printPage(tab: ManagedTab): Promise<void> {
+    const verdict = this.#actionVerdict(tab, "print");
+    this.#recordPolicy(tab, "print", verdict.decision, verdict.source, verdict.reason);
+    if (verdict.decision !== "allow" || tab.view.webContents.isDestroyed()) return;
+    await new Promise<void>((resolve) => tab.view.webContents.print({ printBackground: true }, () => resolve()));
   }
 
   /**
@@ -5433,6 +6382,8 @@ export class BrowserController {
     contents.setWindowOpenHandler((details: HandlerDetails) => {
       // (Nor does it open one: docs/terminal.md §5. Nor an extension's page: it opens tabs with pistachio.tabs.create.)
       if (tab.info.kind === "agent" || isTerminalUrl(details.url) || tab.extensionId !== null) return { action: "deny" };
+      // (Nor a prerendered page nobody has asked for yet.)
+      if (tab.info.hiddenFor === PRERENDER_OWNER) return { action: "deny" };
       // Nor a Glance down with its tab: no window, tab, sign-in or app comes up over the page the person is on from a
       // page they cannot see.
       if (this.#isGlanceDown(tab)) return { action: "deny" };
@@ -5575,7 +6526,7 @@ export class BrowserController {
       backgroundColor: dark ? "#202225" : "#f8f8f3",
       webPreferences: {
         partition: tab.partition,
-        ...(this.#tabPreload === "" ? {} : { preload: this.#tabPreload, nodeIntegrationInSubFrames: true }),
+        ...(this.#tabPreload === "" ? {} : { preload: this.#tabPreload, nodeIntegrationInSubFrames: true, additionalArguments: tabPreloadArguments() }),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -5756,7 +6707,27 @@ export class BrowserController {
       this.#emitGlance();
       return;
     }
-    if (this.#tabs.get(tab.info.id) === tab) this.#onChange();
+    if (this.#tabs.get(tab.info.id) !== tab) return;
+    if (!this.#leanPagePublish) {
+      this.#onChange();
+      return;
+    }
+    if (this.#publishHeld > 0) {
+      this.#publishOwed = true;
+      return;
+    }
+    this.#reconcileOwed = true;
+    this.#publishOnly();
+  }
+
+  /**
+   * The reconcile page events left owed (#reconcileOwed), run now: the publisher calls this before it reads the tabs,
+   * so every snapshot is of trued-up spaces, as when each event reconciled on its own.
+   */
+  settleTabGroups(): void {
+    if (!this.#reconcileOwed) return;
+    this.#reconcileOwed = false;
+    probeSection("tabs.reconcile", () => this.#reconcileTabGroups());
   }
 
   #emitGlance(): void {
@@ -5833,6 +6804,7 @@ export class BrowserController {
   ): void {
     if (this.#configuredSessions.has(target)) return;
     this.#configuredSessions.add(target);
+    if (kind === "human" && this.#warmLearnedHeader && this.#hooks.learnedOrigins !== undefined) this.#wireLearnedHeader(target);
     // Reported once the configuration below has run: the hook may attach
     // its own listeners and never sees a half-configured session.
     queueMicrotask(() => this.#hooks.onSessionCreated?.(target, spaceId, partition, kind));
@@ -6047,8 +7019,12 @@ export class BrowserController {
         origin,
       );
     });
-    target.setPermissionRequestHandler(
-      (contents, rawPermission, callback, details) => {
+    const onPermissionRequest = (
+      contents: WebContents,
+      rawPermission: Parameters<Parameters<Session["setPermissionRequestHandler"]>[0] & object>[1],
+      callback: (granted: boolean) => void,
+      details: Parameters<Parameters<Session["setPermissionRequestHandler"]>[0] & object>[3],
+    ): void => {
         const tab = this.#tabForWebContents(contents.id);
         // A Chrome extension's popup or page: copying, and nothing else (CHROME_EXTENSION_PAGE_PERMISSIONS).
         if (tab === undefined && isChromeExtensionPage(contents, details.requestingUrl)) {
@@ -6058,6 +7034,14 @@ export class BrowserController {
         // The shell drawing a desk window's page live (deskLiveSource): Electron asks the captured page's session.
         if (rawPermission === "media" && this.#takeDeskLiveGrant(contents.id, details)) {
           callback(true);
+          return;
+        }
+        // A prerendered page (`prerender-typed`) asks once it is shown, as
+        // Chrome's prerendering defers what a page asks: held until ↵ swaps
+        // it in (#swapInPrerender), refused if it is dropped unseen.
+        const pending = this.#prerender;
+        if (tab !== undefined && tab.info.hiddenFor === PRERENDER_OWNER && pending !== null && pending.tabId === tab.info.id) {
+          pending.parked.push({ replay: () => onPermissionRequest(contents, rawPermission, callback, details), refuse: () => callback(false) });
           return;
         }
         // A page out of the person's sight gets nothing that reaches them —
@@ -6178,8 +7162,8 @@ export class BrowserController {
           firstAsk.verdict.reason,
         );
         this.#emitBrowserControls();
-      },
-    );
+    };
+    target.setPermissionRequestHandler(onPermissionRequest);
     // getDisplayMedia() reaches this only after the permission handler
     // above granted display-capture. Without a handler here Chromium
     // answers every request "Not supported" — the error Meet reports as
@@ -6248,6 +7232,12 @@ export class BrowserController {
       const tab = this.#tabForWebContents(contents.id);
       if (tab === undefined) {
         event.preventDefault();
+        return;
+      }
+      // A prerendered address that turned out to be a file: nothing is saved that nobody asked for.
+      if (tab.info.hiddenFor === PRERENDER_OWNER) {
+        event.preventDefault();
+        if (this.#prerender?.tabId === tab.info.id) this.#dropPrerender();
         return;
       }
       this.#trackDownload(tab, item, event);
@@ -6444,6 +7434,8 @@ export class BrowserController {
       return;
     }
     delete info.crashed;
+    // Not back into the machine that ran out: tabs out of sight make room first (Memory Saver).
+    if (MEMORY_SAVER && diedOfMemory(details.reason, details.exitCode)) this.#relieveMemory(info.id);
     this.#beginWake(info.id);
     // (Not from inside the event: the dead page's teardown is still under way.)
     setImmediate(() => {
@@ -6509,6 +7501,11 @@ export class BrowserController {
    * getter), for a screenshot that lays the window up as the compositor
    * does; null for contents that are no page's.
    */
+  /** The desk's grab key as the shell last reported it, or null (no desk, or none chosen). */
+  deskGrabKey(): DeskGrabModifier | null {
+    return this.#desk?.grab ?? null;
+  }
+
   /** The page view that has the keyboard — a tab's, or the Glance preview's — or null (the shell, a utility view). */
   pageWithKeyboard(): Electron.WebContents | null {
     for (const tab of this.#tabs.values()) if (!tab.view.webContents.isDestroyed() && tab.view.webContents.isFocused()) return tab.view.webContents;
@@ -6546,6 +7543,11 @@ export class BrowserController {
   fullscreenPageBounds(): ContentBounds | null {
     const tab = this.#fullscreenTab();
     return tab === null || !tab.view.getVisible() ? null : tab.view.getBounds();
+  }
+
+  /** Whether `contents` is a page's: a tab's, or a Glance's. */
+  isPageContents(contents: Electron.WebContents): boolean {
+    return !contents.isDestroyed() && this.#tabForWebContents(contents.id) !== undefined;
   }
 
   pageViewRadius(contents: Electron.WebContents): number | null {
@@ -7165,7 +8167,7 @@ export class BrowserController {
     const view = new WebContentsView({
       webPreferences: {
         partition: owner.partition,
-        ...(this.#tabPreload === "" ? {} : { preload: this.#tabPreload, nodeIntegrationInSubFrames: true }),
+        ...(this.#tabPreload === "" ? {} : { preload: this.#tabPreload, nodeIntegrationInSubFrames: true, additionalArguments: tabPreloadArguments() }),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -7340,7 +8342,10 @@ export class BrowserController {
     this.#activateTab(tab.info.id);
     // Keep the live view visible across the metadata transition; the shell's
     // now-transparent Glance chrome unmounts underneath the same page.
-    if (revealStagedView) tab.view.setVisible(true);
+    if (revealStagedView) {
+      this.#thawIfFrozen(tab.view);
+      tab.view.setVisible(true);
+    }
     this.#emitGlance();
     this.#onChange();
   }
@@ -7597,6 +8602,7 @@ export class BrowserController {
     const closingSpaceId = info.spaceId;
     const closingGroupId = tabGroupOf([...this.#tabGroups.values()], tabId)?.id ?? null;
     const closingActiveTab = this.#activeTabId === tabId;
+    if (this.#prerender?.sourceTabId === tabId || this.#prerenderCandidate?.tabId === tabId) this.#forgoPrerender(tabId);
     // A working tab — the read-aloud player, the agent's hidden tab — was never the person's to reopen.
     if (info.kind === "human" && !info.unlisted) this.#rememberClosedTab(info, history);
     this.#tabZoom.delete(tabId);
@@ -7712,8 +8718,12 @@ export class BrowserController {
    * asks to stay gets the person's decision in a dialog; false means they
    * chose to stay and the page is untouched. True means the page is gone
    * (its WebContents destroyed) and the caller can take the view down.
+   * `ask: false` (a page left by a navigation, not a close: the prerender
+   * swap): the page's objection stands without a dialog, as Electron has a
+   * navigation it refuses — the page stays. `waitMs`: how long an unanswering
+   * renderer may hold it up (onGone then runs with the page still there).
    */
-  #confirmUnload(tab: ManagedTab, onGone: () => void): Promise<boolean> {
+  #confirmUnload(tab: ManagedTab, onGone: () => void, options: { ask?: boolean; waitMs?: number } = {}): Promise<boolean> {
     const contents = tab.view.webContents;
     if (contents.isDestroyed()) {
       onGone();
@@ -7748,12 +8758,16 @@ export class BrowserController {
         deadline = setTimeout(() => {
           deadline = null;
           settle(true);
-        }, UNLOAD_ANSWER_TIMEOUT_MS);
+        }, options.waitMs ?? UNLOAD_ANSWER_TIMEOUT_MS);
       };
       const onPrevent = (event: ElectronEvent): void => {
         if (settled) return;
         if (deadline !== null) clearTimeout(deadline);
         deadline = null;
+        if (options.ask === false) {
+          settle(false);
+          return;
+        }
         const choice = dialog.showMessageBoxSync(this.#window, {
           type: "question",
           buttons: ["Leave", "Stay"],
@@ -7948,11 +8962,79 @@ export class BrowserController {
    * returns. The activation serial says so; then the later click stands and
    * this one only leaves the woken view ready, out of sight.
    */
+  /**
+   * The person is about to choose this tab (its row pressed, or the pointer resting on it; perf switch
+   * `switch-prewarm`): a page hidden since it was last shown has let its picture go, and drawing it again takes a
+   * heavy page tens of milliseconds after it is shown. Started now — the click lands 80–120ms after the press — its
+   * first frame is ready, or nearly, when selectTab shows it. With `switch-prewarm-shown` its view is shown under the
+   * page in use, at that page's box (only where it would fill the same box: a Home tab, a space of tabs), where
+   * nothing of it is seen, and the page hears it is visible; otherwise a hidden capture makes it draw without telling
+   * it (the way capturePage draws a hidden page). An asleep tab starts waking (`switch-prewake`), and selectTab waits
+   * on that same wake. Null, or another tab, lets the last one go.
+   */
+  prewarmTab(tabId: string | null): void {
+    if (!perfFlag("switch-prewarm", false)) return;
+    if (this.#prewarm !== null && this.#prewarm.tabId !== tabId) this.#endPrewarm();
+    if (tabId === null || tabId === this.#activeTabId || this.#overlayActive) return;
+    const tab = this.#tabs.get(tabId);
+    if (tab === undefined) {
+      if (perfFlag("switch-prewake", false) && this.#dormantTabs.get(tabId)?.info.spaceId === this.activeSpaceId())
+        void this.#ensureLiveTab(tabId, { awaitLoad: false }).catch(() => {
+          // Gone meanwhile: the click, if it comes, says so.
+        });
+      return;
+    }
+    const contents = tab.view.webContents;
+    if (contents.isDestroyed() || tab.info.crashed !== undefined || this.#waking.has(tabId) || isShellPageUrl(tab.info.url) || tab.info.spaceId !== this.activeSpaceId()) return;
+    if (this.#prewarm !== null) {
+      this.#prewarm.timer.refresh();
+      return;
+    }
+    let shown = false;
+    const active = this.#activeTabId === null ? undefined : this.#tabs.get(this.#activeTabId);
+    if (!tab.view.getVisible() && perfFlag("switch-prewarm-shown", false) && active !== undefined && active.view.getVisible()) {
+      const box = active.view.getBounds();
+      const own = tab.view.getBounds();
+      if (own.x === box.x && own.y === box.y && own.width === box.width && own.height === box.height) {
+        // Beneath the page in front, never over it: addChildView takes a view out before it puts it back, so a view
+        // already below stays where it is (moved, it would land one place too high — over the page), and only one
+        // above (or not yet a child) is put in at the page's own index.
+        const children = this.#window.contentView.children;
+        const at = children.indexOf(active.view);
+        const now = children.indexOf(tab.view);
+        if (now === -1 || now > at) this.#window.contentView.addChildView(tab.view, Math.max(0, at));
+        // (Shown without #settleViewVisible, which would count it as seen: thawed here as it is there.)
+        this.#thawIfFrozen(tab.view);
+        tab.view.setVisible(true);
+        shown = true;
+      }
+    }
+    if (!shown && !tab.view.getVisible())
+      void contents.capturePage(undefined, { stayHidden: true }).catch(() => null);
+    const timer = setTimeout(() => this.#endPrewarm(), 1_200);
+    timer.unref?.();
+    this.#prewarm = { tabId, timer, shown };
+  }
+
+  /** The tab warmed for a choice that did not come (or came): its view down again unless the layout shows it. */
+  #endPrewarm(): void {
+    const warm = this.#prewarm;
+    if (warm === null) return;
+    this.#prewarm = null;
+    clearTimeout(warm.timer);
+    if (warm.shown && !this.#window.isDestroyed()) this.#applyLayout();
+  }
+
   async selectTab(tabId: string): Promise<void> {
     // Selecting the agent's hidden tab is the person asking to see its page
     // (the agent's tab_show, the chat's Show, a takeover's page): it becomes theirs.
     const hidden = this.#tabs.get(tabId);
     if (hidden?.info.hiddenFor !== undefined) this.#showHidden(hidden);
+    // A tab warmed for this choice is the shell's layout's to show or hide from here; another one is let go.
+    if (this.#prewarm?.tabId === tabId) {
+      clearTimeout(this.#prewarm.timer);
+      this.#prewarm = null;
+    } else this.#endPrewarm();
     const info = this.#tabInfo(tabId);
     if (info === null) return;
     if (info.spaceId !== this.activeSpaceId()) {
@@ -8011,6 +9093,11 @@ export class BrowserController {
       throw new Error("navigation is outside the task capsule");
     }
     await this.#whenSessionReady(tab.info.spaceId);
+    if (this.#prerender !== null || this.#prerenderCandidate !== null) {
+      if (await this.#activatePrerender(tab, url)) return;
+      // Loaded for itself: a page prerendered for this tab, or about to be, is wanted no more.
+      this.#forgoPrerender(tabId);
+    }
     await loadTabUrl(tab.view.webContents, url);
   }
 
@@ -8020,6 +9107,7 @@ export class BrowserController {
     const contents = tab.view.webContents;
     if (contents.navigationHistory.canGoBack())
       contents.navigationHistory.goBack();
+    else if ((tab.priorHistory ?? null) !== null) await this.#backPastPrerender(tab);
   }
 
   async goForward(tabId: string): Promise<void> {
@@ -10037,6 +11125,14 @@ export class BrowserController {
   }
 
   setLayout(layout: BrowserLayout): void {
+    // (Switch off, or a word that does not hold up: the boxes as they are, as before the switch.)
+    if (layout.for !== undefined || layout.views.some((view) => view.follow !== undefined)) {
+      const at = layout.for;
+      const usable = RESIZE_MAIN_GEOMETRY && typeof at === "object" && at !== null && Number.isFinite(at.width) && Number.isFinite(at.height) && at.width > 0 && at.height > 0;
+      layout = usable
+        ? { ...layout, for: { width: at.width, height: at.height }, views: layout.views.map(({ tabId, bounds, follow }) => (isViewFollow(follow) ? { tabId, bounds, follow } : { tabId, bounds })) }
+        : { ...(layout.stacked === undefined ? {} : { stacked: layout.stacked }), views: layout.views.map(({ tabId, bounds }) => ({ tabId, bounds })) };
+    }
     const preview = this.#mediaPreview;
     // A tab back in a pane shows its own page again, not the sidebar's
     // picture of it.
@@ -10644,6 +11740,7 @@ export class BrowserController {
     const own = children.indexOf(tab.view);
     if (own === -1 || own > at) this.#window.contentView.addChildView(tab.view, at);
     settleViewBounds(tab.view, { x: box.x, y: box.y, width: size.width, height: size.height });
+    this.#thawIfFrozen(tab.view);
     tab.view.setVisible(true);
     try {
       if (zoomed) await this.#settleFrame(tab);
@@ -10799,7 +11896,7 @@ export class BrowserController {
     this.#noteDeskShift(keys.shift);
     this.#deskModifiers = MODIFIER_KEYS.filter((key) => keys[key]);
     if (desk.grab === null) return;
-    const held = desk.grab === "shift" ? keys.shift : desk.grab === "alt" ? keys.alt : keys.meta;
+    const held = holdsDeskGrab(keys, desk.grab);
     if (held === this.#deskKeyHeld) return;
     this.#deskKeyHeld = held;
     for (const tabId of desk.tabIds) {
@@ -10815,9 +11912,10 @@ export class BrowserController {
    * this window, not the keyboard: a key let go where the window never hears
    * it — ⌘⇧4 takes the keys for its crosshair, and Shift goes up there; a
    * key released into another app's sheet — stayed down as far as the desk
-   * knew. Shift being the grab key and the snap key, every press on a page
-   * then grabbed its window, and every window moved snapped, until some key
-   * was pressed again (2026-11-17: "as if I'm holding down the shift key").
+   * knew. Shift being the grab key then (it is half of it now) and the snap
+   * key, every press on a page then grabbed its window, and every window
+   * moved snapped, until some key was pressed again (2026-11-17: "as if I'm
+   * holding down the shift key").
    * So a key is believed down only while the OS agrees — and one the OS says
    * is down, which no view was sent, is down. Asked as a press lands on a
    * page and as the pointer comes onto one, and now and then for as long as
@@ -11409,6 +12507,9 @@ export class BrowserController {
       this.#paneSizes.set(tabId, deskZoomViewport(state));
       return;
     }
+    // (Not on a page whose renderer is gone: disableDeviceEmulation there takes main down — a page held while its window
+    // was resized, crashed, and let go. Its next document starts with none.)
+    if (!this.#committedPages.has(state.contents)) return;
     state.contents.disableDeviceEmulation();
   }
 
@@ -11422,7 +12523,7 @@ export class BrowserController {
   #suspendDeskZoom(tab: ManagedTab, state: DeskZoomState): void {
     if (state.suspended) return;
     state.suspended = true;
-    if (state.applied !== null && !tab.view.webContents.isDestroyed()) tab.view.webContents.disableDeviceEmulation();
+    if (state.applied !== null && !tab.view.webContents.isDestroyed() && this.#committedPages.has(tab.view.webContents)) tab.view.webContents.disableDeviceEmulation();
     state.applied = null;
   }
 
@@ -11664,7 +12765,7 @@ export class BrowserController {
         (candidate) => candidate.tabId === tabId,
       );
       const previewPlacement = this.#mediaPreview?.tabId === tabId ? this.#mediaPreview : null;
-      const placement = panePlacement ?? previewPlacement;
+      const placement = panePlacement === undefined ? previewPlacement : this.#followedBounds(panePlacement);
       const masked = this.#deskMasks.get(tabId);
       // Back from fullscreen: its mask is aimed afresh.
       if (masked !== undefined && masked.suspended) {
@@ -11682,6 +12783,8 @@ export class BrowserController {
         placement.bounds.width < 1 ||
         placement.bounds.height < 1
       ) {
+        // (Warmed under the page in use for a choice about to come: it stays, unseen, until chosen or let go.)
+        if (this.#prewarm?.shown === true && this.#prewarm.tabId === tabId && !this.#overlayActive) continue;
         this.#settleViewVisible(tab.view, false);
         if (masked !== undefined) {
           masked.want = null;
@@ -11760,9 +12863,34 @@ export class BrowserController {
     this.#settleBackdrop();
   }
 
+  /**
+   * A pane's box for the window as it is now: the shell's, or — the switch, a box the shell said follows the window
+   * (ViewFollow) laid out for another size — carried to this one, rounded as the shell rounds it, so the shell's next
+   * word for this size is the same box. A word laid out for an older size so never puts a page back where it was.
+   */
+  #followedBounds(placement: BrowserLayout["views"][number]): { tabId: string; bounds: ContentBounds } {
+    const follow = placement.follow;
+    const at = this.#layout.for;
+    if (follow === undefined || at === undefined || this.#window.isDestroyed()) return placement;
+    const { width, height } = this.#window.getContentBounds();
+    const dw = width - at.width;
+    const dh = height - at.height;
+    if (dw === 0 && dh === 0) return placement;
+    return { tabId: placement.tabId, bounds: followedBox(follow, dw, dh) };
+  }
+
+  /** A frozen page (perf flag "tab-freeze") runs again before it is seen: the thaw reaches the renderer ahead of the show. */
+  #thawIfFrozen(view: WebContentsView): void {
+    if (this.#frozen.delete(view)) thawPage(view.webContents);
+  }
+
   /** Show or hide a page's native view only on a real transition, as settleViewBounds. */
   #settleViewVisible(view: WebContentsView, visible: boolean): void {
     if (view.getVisible() === visible) return;
+    if (visible) {
+      this.#viewHiddenAt.delete(view);
+      this.#thawIfFrozen(view);
+    } else this.#viewHiddenAt.set(view, Date.now());
     view.setVisible(visible);
     if (visible) this.#releaseRestingPointer(view);
     else this.#forgetDeskHover(view);
@@ -12378,6 +13506,7 @@ export class BrowserController {
     // moving it would land it one place above the cover.
     if (children.indexOf(tab.view) > at) this.#window.contentView.addChildView(tab.view, at);
     settleViewBounds(tab.view, bounds);
+    this.#thawIfFrozen(tab.view);
     tab.view.setVisible(true);
     try {
       await this.#settleFrame(tab);

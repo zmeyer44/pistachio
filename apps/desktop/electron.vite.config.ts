@@ -108,27 +108,24 @@ export default defineConfig({
     define: { "process.env.NEXT_PUBLIC_PISTACHIO_CONTROL_URL": "undefined" },
     plugins: [react(), tailwindcss(), liveEffectsAssets()],
     optimizeDeps: {
-      entries: ["src/renderer/index.html"],
+      // Read from the renderer's root, src/renderer — not from the app's folder, as the build's inputs below are.
+      // Named from the app's folder until 2026-12-11, the entry matched no file and nothing was scanned: on a cold
+      // cache every dependency was met while the shell first loaded, the server bundled them and told the page to
+      // load again, and the shell that came back had run none of its scripts — a blank window until the next launch.
+      entries: ["index.html", "chrome.html", "live-host.html"],
       // The note editor is a lazy chunk (docs/notes.md §4), so the dev server
       // only meets these on the first ⌘⌥N — and answers by optimizing them
       // and reloading the whole shell mid-keystroke. Named here, they are
       // ready before the window opens. They are shell-ui's dependencies, hence
       // the nested form. The desk's tooltip is the same case: met on the first
-      // visit to the desk.
+      // visit to the desk. (The scan above now finds a lazy chunk's too. Nine
+      // names here had stopped resolving when the editor moved to its own
+      // package, and are gone: each was a warning at every cold start.)
       include: [
         "@pistachio/shell-ui > @tiptap/core",
         "@pistachio/shell-ui > @tiptap/react",
         "@pistachio/shell-ui > @tiptap/pm/state",
-        "@pistachio/shell-ui > @tiptap/starter-kit",
         "@pistachio/shell-ui > @tiptap/markdown",
-        "@pistachio/shell-ui > @tiptap/suggestion",
-        "@pistachio/shell-ui > @tiptap/extension-placeholder",
-        "@pistachio/shell-ui > @tiptap/extension-image",
-        "@pistachio/shell-ui > @tiptap/extension-link",
-        "@pistachio/shell-ui > @tiptap/extension-task-list",
-        "@pistachio/shell-ui > @tiptap/extension-task-item",
-        "@pistachio/shell-ui > @tiptap/extension-table",
-        "@pistachio/shell-ui > @tiptap/extension-drag-handle-react",
         "@pistachio/shell-ui > @floating-ui/react",
         "@pistachio/shell-ui > @base-ui/react/tooltip",
       ],
@@ -136,7 +133,8 @@ export default defineConfig({
     build: {
       rollupOptions: {
         // The live share's room is a page of its own: its policy lets it compile WebAssembly (live-host.html).
-        input: { index: "src/renderer/index.html", "live-host": "src/renderer/live-host.html" },
+        // And the chrome views over the pages have an entry of their own, which never evaluates the shell (chrome.html).
+        input: { index: "src/renderer/index.html", "live-host": "src/renderer/live-host.html", chrome: "src/renderer/chrome.html" },
         output: {
           // React in its own chunk: it changes only when the dependency does,
           // so it stays cached across releases, and the lazy view chunks

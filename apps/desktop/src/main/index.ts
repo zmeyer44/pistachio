@@ -1,3 +1,6 @@
+// First: with PISTACHIO_PERF_PROBE set, the probe of main's thread wraps what everything after it registers.
+import { probeCount, probeEnabled, probeSection } from "./perf-probe";
+import { perfFlag, perfFlagState } from "./perf-flags";
 import { applyDesktopIcon, desktopIconPath } from "./desktop-icon";
 import { DEFAULT_WATCHTOWER_SETTINGS, WATCHTOWER_URL } from "@pistachio/shell-contracts/watchtower";
 import { join, resolve, relative, isAbsolute } from "node:path";
@@ -44,7 +47,7 @@ import { NoteStore } from "./note-store";
 import { ThreadStore } from "./thread-store";
 import { VaultService } from "./account/vault-service";
 import { IntegrationService } from "./account/integration-service";
-import { ChromeOverlayView, loadChromePage } from "./chrome-view";
+import { ChromeOverlayView, chromePagesOnAppScheme, chromeViewCachePreferences, loadChromePage } from "./chrome-view";
 import { NoticeLayer } from "./notice-layer";
 import { PointerZoneWatch } from "./pointer-zone-watch";
 import { Screenshots, screenshotFolder } from "./screenshots";
@@ -72,6 +75,7 @@ import { ReadAloudService, shellReadAloudSource } from "./read-aloud";
 import { WatchtowerService } from "./watchtower/service";
 import { TerminalService } from "./terminal/service";
 import { ShieldsService } from "./shields/service";
+import { forgetPersistedLearnedOrigins, persistedLearnedOrigins } from "./navigation-warmup";
 import { isShieldsRequest } from "@pistachio/shell-contracts/shields";
 import { SHIELDS_COSMETICS_CHANNEL, SHIELDS_FRAME_CHANNEL, type ShieldsDomFeatures } from "@pistachio/shell-contracts/shields-page";
 import { watchtowerRequestSchema } from "@pistachio/shell-contracts/watchtower";
@@ -132,6 +136,7 @@ import { featureHandlers, installFeatureHandlers } from "./feature-handlers";
 import { WorkspaceRecords } from "./sync/records";
 import { DeskBridge } from "./desk-bridge";
 import { DeskGlass } from "./desk-glass";
+import { applyShellPerfCss } from "./shell-perf-css";
 import { modifierKeysFrom, osModifierKeys, type ModifierKeys } from "./os-keys";
 import { DeskPipPress } from "./desk-pip-press";
 import { liveBrowser } from "./live/live-browser";
@@ -277,7 +282,15 @@ import {
   DEFAULT_TAB_SWITCHER_HOLD,
   TAB_SWITCHER_HOLD_MS,
   TabSwitcherGesture,
+  type PassedKeystroke,
 } from "@pistachio/shell-contracts/tab-switcher";
+import {
+  optionAlone,
+  sheetPassedKeystroke,
+  SHORTCUT_SHEET_DRIFT,
+  SHORTCUT_SHEET_HOLD_MS,
+  ShortcutSheetGesture,
+} from "@pistachio/shell-contracts/shortcut-sheet";
 import type { DesktopSettings } from "@pistachio/shell-contracts/settings";
 import {
   SHORTCUT_DEFINITIONS,
@@ -314,8 +327,16 @@ import {
 // The process's one call: Electron takes the privileged schemes once, so every scheme is named here — an
 // extension's pages (docs/extensions.md §4) and Chrome's `crx:` icons (electron-chrome-extensions registers it at
 // import otherwise, which is why main/extensions/chrome/ is imported dynamically after ready).
+// `codeCache` (perfFlag "shell-code-cache", read here because the registration is once): V8 keeps the shell's compiled
+// scripts in the profile's `Code Cache/` from one launch to the next, as it does for http(s). Without it Chromium keeps
+// none for a custom scheme, whatever the window's `v8CacheOptions` asks: the shell's bundle was compiled from source at
+// every launch. Measured 2026-12-09: ~1.2 MB on disk; at a second launch the shell's renderer parses 6 ms in the
+// background instead of 56 and spends ~5–9 ms less on its main thread (the first launch pays ~11 ms to write it); the
+// time to the chrome did not change measurably. Entries are keyed by the script's address and the page's origin, and a
+// script whose text changed under the same address is compiled afresh (Blink checks the text's hash; tried with an
+// edit of the same length). Not `pistachio:`: its pages carry inline scripts only, which no code cache keeps.
 protocol.registerSchemesAsPrivileged([
-  { scheme: "pistachio-app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: "pistachio-app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, codeCache: perfFlag("shell-code-cache", true) } },
   {
     scheme: "pistachio",
     privileges: {
@@ -410,6 +431,39 @@ let noticeLayer: NoticeLayer | null = null;
  */
 let notchLayer: ChromeOverlayView | null = null;
 let deskNotch: DeskNotchFrame | null = null;
+/** deskNotch as the shell sent it (JSON), to know the same frame again (perfFlag "skip-repeat-nub-frames"). */
+let deskNotchText = "";
+/**
+ * The nub's frame as the shell last sent it, which deskNotch is — carried, with perfFlag "resize-main-geometry", to the
+ * window's size now (followedNotch): the nub's views go with the desk's corner as the window is resized, in the same
+ * turn as the pages under them (BrowserController), not a word from the shell later.
+ */
+let deskNotchShell: DeskNotchFrame | null = null;
+const resizeMainGeometry = perfFlag("resize-main-geometry", false);
+
+/** The shell's nub frame for the window's content size now: its views moved with the desk's trailing foot corner, its ground with the window. */
+function followedNotch(frame: DeskNotchFrame | null, window: BrowserWindow | null): DeskNotchFrame | null {
+  const at = frame?.for;
+  if (!resizeMainGeometry || frame === null || at === undefined || window === null || window.isDestroyed()) return frame;
+  if (typeof at !== "object" || at === null || !Number.isFinite(at.width) || !Number.isFinite(at.height)) return frame;
+  const { width, height } = window.getContentBounds();
+  const dw = width - at.width;
+  const dh = height - at.height;
+  if (dw === 0 && dh === 0) return frame;
+  const move = <T extends { x: number; y: number } | null | undefined>(box: T): T => (box === null || box === undefined ? box : { ...box, x: box.x + dw, y: box.y + dh });
+  return {
+    ...frame,
+    bounds: move(frame.bounds),
+    ground: { ...frame.ground, width: Math.max(1, frame.ground.width + dw), height: Math.max(1, frame.ground.height + dh) },
+    ...(frame.column === undefined ? {} : { column: move(frame.column) }),
+    ...(frame.fan === undefined ? {} : { fan: move(frame.fan) }),
+  };
+}
+
+/** Two nub frames that lay the views and draw the nub alike (the size each was laid out for aside). */
+function sameNotchPlace(a: DeskNotchFrame, b: DeskNotchFrame): boolean {
+  return JSON.stringify({ ...a, for: undefined }) === JSON.stringify({ ...b, for: undefined });
+}
 /**
  * The pill's buttons above the nub, over a live page: a view of their own beside the notch's (DeskNotchFrame's
  * `column`), of one size, shown and hidden — so the notch view is not made taller for them as the pill comes out. A
@@ -467,8 +521,8 @@ function applyDeskShelf(): void {
   if (rising) raiseDeskLayer(layer);
   // Back on screen, it is told the pointer has gone: it went from under the pointer when last hidden (a window it raised
   // covering the page under it), never heard it leave, and would hear no coming onto that same window again.
-  if (rising && !layer.webContents.isDestroyed()) layer.webContents.sendInputEvent({ type: "mouseLeave", x: -1, y: -1 });
-  if (!layer.webContents.isDestroyed()) layer.webContents.send(IPC.deskShelfChanged, deskShelf);
+  if (rising) layer.sendInputEvent({ type: "mouseLeave", x: -1, y: -1 });
+  layer.send(IPC.deskShelfChanged, deskShelf);
 }
 
 /** The desk's floating player on the rail: its controls over the media preview's picture (the "pip" view). */
@@ -491,7 +545,7 @@ function applyDeskPip(): void {
   layer.setShown(deskPip !== null);
   // Not while a press on it moves it: re-adding a view takes it out, from under the press it holds.
   if (deskPip !== null && !deskPipPress.grabbed) raiseDeskLayer(layer);
-  if (!layer.webContents.isDestroyed()) layer.webContents.send(IPC.deskPipChanged, deskPip);
+  layer.send(IPC.deskPipChanged, deskPip);
 }
 
 function applyDeskNotch(): void {
@@ -514,7 +568,7 @@ function applyDeskNotch(): void {
     buttons.setVeiled(shellState.veiled);
     buttons.setShown(column !== null);
     if (column !== null && (buttonsComing || rising)) buttons.raise(layer);
-    if (!buttons.webContents.isDestroyed()) buttons.webContents.send(IPC.deskNotchChanged, deskNotch);
+    buttons.send(IPC.deskNotchChanged, deskNotch);
   }
   // The nub's menu: its own view over the nub's, the droplets' fan — and the prompt's back over that, where it is
   // out (the two are one or the other, but one goes as the other comes: the droplets run back in under the pill).
@@ -530,7 +584,7 @@ function applyDeskNotch(): void {
       fan.raise();
       if (deskBarView?.shown === true) deskBarView.raise();
     }
-    if (!fan.webContents.isDestroyed()) fan.webContents.send(IPC.deskNotchChanged, deskNotchFor("notch-fan"));
+    fan.send(IPC.deskNotchChanged, deskNotchFor("notch-fan"));
   }
   // What lies over the nub's views and the prompt's is put back over them: the parked windows' view, the floating
   // video's (not while a press on it moves it: re-adding a view takes it out from under the press it holds), and the
@@ -546,7 +600,7 @@ function applyDeskNotch(): void {
   deskNotchCovered = notchCovered();
   deskGlass?.setFrame(deskNotch);
   syncDeskGlass();
-  if (!layer.webContents.isDestroyed()) layer.webContents.send(IPC.deskNotchChanged, deskNotch);
+  layer.send(IPC.deskNotchChanged, deskNotch);
 }
 
 /**
@@ -556,7 +610,7 @@ function applyDeskNotch(): void {
 function syncDeskGlass(): void {
   const layer = notchLayer;
   if (layer === null) return;
-  deskGlass?.sync(layer.bounds(), layer.onScreen, settings !== null && desktopGlassEnabled(settings.get()), deskNotchCovered);
+  deskGlass?.sync(layer.bounds(), layer.onScreen, settings !== null && desktopGlassEnabled(leanSettingsReads ? (settings.peek() as DesktopSettings) : settings.get()), deskNotchCovered);
 }
 
 /** Whether a view on screen stacked over the notch view lies over its box. */
@@ -566,7 +620,7 @@ function notchCovered(): boolean {
   const box = layer?.bounds() ?? null;
   if (layer === null || box === null || !layer.onScreen || window === null || window.isDestroyed()) return false;
   const children = window.contentView.children;
-  const at = children.findIndex((child) => "webContents" in child && (child as WebContentsView).webContents.id === layer.webContents.id);
+  const at = children.findIndex((child) => layer.isView(child));
   return (
     at >= 0 &&
     children.slice(at + 1).some((child) => {
@@ -576,7 +630,7 @@ function notchCovered(): boolean {
       // aside for as long as the pill was out, and the nub changed from its glass to its stand-in and back.)
       if ("webContents" in child) {
         const contents = (child as WebContentsView).webContents;
-        if (contents === notchFanLayer?.webContents || contents === deskBarView?.webContents) return false;
+        if (notchFanLayer?.owns(contents) === true || contents === deskBarView?.webContents) return false;
       }
       const over = child.getBounds();
       return over.x < box.x + box.width && box.x < over.x + over.width && over.y < box.y + box.height && box.y < over.y + over.height;
@@ -656,6 +710,19 @@ let watchtower: WatchtowerService | null = null;
 let terminals: TerminalService | null = null;
 /** Ad and tracker protection (docs/shields.md), made before the window so the first page is covered. */
 let shields: ShieldsService | null = null;
+/** The loading predictor's memory (./navigation-warmup.ts), when its switch is on: made with the window's controller. */
+let learnedOrigins: ReturnType<typeof persistedLearnedOrigins> | null = null;
+const learnedOriginsFile = (): string => join(app.getPath("userData"), "learned-origins.json");
+
+/**
+ * What was learned of a Profile's sites (or of every Profile's) goes with its browsing data — from the disk at once,
+ * not at the next half-minute write, and from the file of a launch that is not learning as well.
+ */
+function forgetLearnedOrigins(partition?: string): void {
+  if (learnedOrigins === null) return forgetPersistedLearnedOrigins(learnedOriginsFile(), partition);
+  learnedOrigins.store.forget(partition);
+  learnedOrigins.flush();
+}
 /** This Mac's live share (docs/live-share.md §6.1): made with the browser's window, gone with it. */
 let liveShare: LiveShareService | null = null;
 /** The live share's host window, while a share is live. */
@@ -1049,6 +1116,147 @@ function publishTabSwitcherInput(input: TabSwitcherInput): void {
 }
 
 /**
+ * The shortcut sheet's held-⌥ gesture (@pistachio/shell-contracts/shortcut-sheet), fed by every view's keys as the
+ * switcher's is. While the sheet is up the shell has the keyboard — ⌥'s release is heard there, in a view whose keys
+ * main never consumed — and the view that had it gets it back as the sheet goes.
+ */
+const shortcutSheet = new ShortcutSheetGesture();
+let shortcutSheetTimer: NodeJS.Timeout | null = null;
+/** Where the OS pointer was as the hold began (SHORTCUT_SHEET_DRIFT). */
+let shortcutSheetCursor: Electron.Point | null = null;
+/**
+ * The view ⌥ was pressed in, for the hold in progress: the view that had the keyboard. (Read from the key rather than
+ * asked of the views: a view's isFocused() is false for every view while the Mac is locked, and a spec runs there.)
+ */
+let shortcutSheetSource: WebContents | null = null;
+/** The view the open sheet took the keyboard from — a page, a utility view's field, the desk's prompt — or null: the shell had it. */
+let shortcutSheetKeyboard: WebContents | null = null;
+/** That view is a page (a tab's): a key struck over the sheet goes on to it. */
+let shortcutSheetFromPage = false;
+/** While the sheet is up the OS is asked, now and then, whether ⌥ still is: a release no view heard puts it away too. */
+let shortcutSheetWatch: NodeJS.Timeout | null = null;
+const SHORTCUT_SHEET_WATCH_MS = 150;
+
+function clearShortcutSheetHold(): void {
+  if (shortcutSheetTimer !== null) clearTimeout(shortcutSheetTimer);
+  shortcutSheetTimer = null;
+  shortcutSheetCursor = null;
+  shortcutSheetSource = null;
+}
+
+/** Something else has the window — an overlay, a drag, a screenshot's area — or ⌥ alone is the desk's grab key. */
+function shortcutSheetRefused(): boolean {
+  return (
+    shellState.veiled ||
+    shellState.settingsOpen ||
+    shellState.remindersOpen ||
+    shellState.bookmarksOpen ||
+    shellState.liveViewOpen ||
+    shellState.tabSwitcherOpen ||
+    dragLayer?.shown === true ||
+    screenshots.selecting ||
+    // (Chosen in Settings: held, ⌥ is about to take a window from its page.)
+    browser?.deskGrabKey() === "alt"
+  );
+}
+
+function shortcutSheetHoldElapsed(): void {
+  const start = shortcutSheetCursor;
+  const source = shortcutSheetSource;
+  shortcutSheetTimer = null;
+  shortcutSheetCursor = null;
+  shortcutSheetSource = null;
+  const cursor = screen.getCursorScreenPoint();
+  const drifted = start !== null && Math.hypot(cursor.x - start.x, cursor.y - start.y) > SHORTCUT_SHEET_DRIFT;
+  // The OS's word where it can be had: ⌥ let go where no view heard it (the system took the keys) is no hold.
+  const os = deskModifiersNow?.() ?? null;
+  const window = shellWindow;
+  if (
+    drifted ||
+    (os !== null && !optionAlone(os)) ||
+    shortcutSheetRefused() ||
+    window === null ||
+    window.isDestroyed() ||
+    !window.isVisible() ||
+    window.isMinimized()
+  ) {
+    shortcutSheet.disarm();
+    return;
+  }
+  if (!shortcutSheet.holdElapsed()) return;
+  const shell = window.webContents;
+  shortcutSheetKeyboard = source === null || source.isDestroyed() || source.id === shell.id ? null : source;
+  shortcutSheetFromPage = shortcutSheetKeyboard !== null && browser?.isPageContents(shortcutSheetKeyboard) === true;
+  shell.focus();
+  if (deskModifiersNow !== null) {
+    shortcutSheetWatch = setInterval(() => {
+      const keys = deskModifiersNow?.() ?? null;
+      if (keys !== null && !keys.alt) closeShortcutSheet();
+    }, SHORTCUT_SHEET_WATCH_MS);
+  }
+  publishShortcutSheet(true);
+}
+
+/**
+ * The sheet goes: the shell is told, and the keyboard goes back where it was — unless `keystroke`, a key struck with
+ * the sheet up, goes on to the page in front, and the keyboard with it (as a key the switcher passes on does).
+ */
+function closeShortcutSheet(keystroke?: PassedKeystroke): void {
+  if (shortcutSheetWatch !== null) clearInterval(shortcutSheetWatch);
+  shortcutSheetWatch = null;
+  shortcutSheet.reset();
+  const holder = shortcutSheetKeyboard;
+  shortcutSheetKeyboard = null;
+  shortcutSheetFromPage = false;
+  publishShortcutSheet(false);
+  if (keystroke !== undefined) browser?.focusPageAfterOverlay(keystroke);
+  else if (holder !== null) giveKeyboardBackTo(holder);
+}
+
+function publishShortcutSheet(open: boolean): void {
+  if (shellWindow === null || shellWindow.isDestroyed()) return;
+  shellWindow.webContents.send(IPC.shortcutSheet, open);
+}
+
+/**
+ * One key from any view, for the sheet; true when it was kept from the view it was struck in, to go on to the page
+ * the sheet took the keyboard from.
+ */
+function relayShortcutSheetInput(event: Electron.Event, input: Electron.Input, source?: WebContents): boolean {
+  const outcome = shortcutSheet.key(input);
+  if (shortcutSheet.armed) {
+    if (shortcutSheetTimer === null) {
+      shortcutSheetCursor = screen.getCursorScreenPoint();
+      shortcutSheetSource = source ?? null;
+      shortcutSheetTimer = setTimeout(shortcutSheetHoldElapsed, SHORTCUT_SHEET_HOLD_MS);
+    }
+  } else clearShortcutSheetHold();
+  if (!outcome.closed) return false;
+  // A key struck over the sheet was going to the page the sheet took the keyboard from (⌥Space, a letter): it goes
+  // there now, after the sheet. One for the shell, or one with no page to go to, stays where it was struck.
+  const shell = shellWindow !== null && !shellWindow.isDestroyed() ? shellWindow.webContents : null;
+  const keystroke =
+    outcome.passOn && shortcutSheetFromPage && source === shell && input.type === "keyDown" && !(process.platform === "darwin" && menuKeepsKey(input))
+      ? sheetPassedKeystroke(input)
+      : null;
+  closeShortcutSheet(keystroke ?? undefined);
+  if (keystroke === null) return false;
+  event.preventDefault();
+  return true;
+}
+
+/**
+ * A click or a scroll anywhere: a modifier held for it is no hold, for the switcher or for the sheet. (`press`: a
+ * click in one of the window's own views, where the open sheet is: it puts the sheet away.)
+ */
+function disarmKeyHolds(press = false): void {
+  disarmTabSwitcher();
+  shortcutSheet.disarm();
+  if (!shortcutSheet.armed) clearShortcutSheetHold();
+  if (press && shortcutSheet.open) closeShortcutSheet();
+}
+
+/**
  * Shift, shift: bookmark the page in front, whichever view had the
  * keyboard. Both taps must finish without another key before saving.
  */
@@ -1092,6 +1300,9 @@ function relayChromeInput(
     event.preventDefault();
     return true;
   }
+  // The sheet sees every key first (it consumes none of its own); a key struck over it that goes on to the page is
+  // the page's to act on when it gets there, not the shell's now.
+  if (relayShortcutSheetInput(event, input, source)) return true;
   // Shift tapped while a drag holds the pointer is a snap key being tried
   // (a desk window's move), never a double-Shift bookmark.
   if (dragLayer?.shown === true) doubleShift.reset();
@@ -1109,10 +1320,16 @@ function relayChromeInput(
   );
 }
 
-/** Every key gesture main follows starts afresh: a double Shift, a tab switcher hold (an open switcher is cancelled). */
+/**
+ * Every key gesture main follows starts afresh: a double Shift, a tab switcher hold (an open switcher is cancelled),
+ * the shortcut sheet's hold (an open sheet is put away).
+ */
 function forgetKeyGestures(): void {
   doubleShift.reset();
   clearTabSwitcherHold();
+  clearShortcutSheetHold();
+  if (shortcutSheet.open) closeShortcutSheet();
+  else shortcutSheet.reset();
   const wasOpen = tabSwitcher.open;
   tabSwitcher.reset();
   if (wasOpen) publishTabSwitcherInput({ type: "cancel" });
@@ -1497,7 +1714,7 @@ function noteRequest(value: unknown): NoteRequest {
 function publishBookmarkToast(toast: BookmarkToast | null): void {
   if (shellWindow !== null && !shellWindow.isDestroyed())
     shellWindow.webContents.send(IPC.bookmarkToastChanged, toast);
-  bookmarkLayer?.webContents.send(IPC.bookmarkToastChanged, toast);
+  bookmarkLayer?.send(IPC.bookmarkToastChanged, toast);
   syncBookmarkLayer();
 }
 
@@ -2055,6 +2272,7 @@ function computerName(): string {
  */
 async function clearSpaceSessions(): Promise<void> {
   browser?.clearPageResume();
+  forgetLearnedOrigins();
   for (const space of requireSpaces().all()) {
     const target = session.fromPartition(spacePartition(space.id));
     try {
@@ -2483,6 +2701,17 @@ function requireSidebarController(): SidebarController {
 // ShellTabsSnapshot / ShellRunSnapshot). A title tick therefore no longer
 // re-serializes the whole conversation, and a tool step no longer re-sends
 // every tab.
+/**
+ * The hot paths read settings without copying them (SettingsStore.peek), and the spec's scripted find model is read
+ * from the environment once, not on every find-state publish (perfFlag "lean-settings-reads"; off, a deep clone of
+ * the whole settings file and an environment parse per read, as before).
+ */
+const leanSettingsReads = perfFlag("lean-settings-reads", true);
+/** A nub frame the same as the one before it is not applied again (off: every frame re-applied, as before). */
+const skipRepeatNubFrames = perfFlag("skip-repeat-nub-frames", true);
+/** Whether a spec scripts the find model (PISTACHIO_FIND_SCRIPT under PISTACHIO_E2E): read once; only then is it parsed per read. */
+const findScripted = process.env["PISTACHIO_E2E"] === "1" && (process.env["PISTACHIO_FIND_SCRIPT"]?.trim() ?? "") !== "";
+let lastTabsProbeText = "";
 let tabsPublishPending = false;
 let runPublishPending = false;
 let publishScheduled = false;
@@ -2515,6 +2744,10 @@ function schedulePublish(): void {
 }
 
 function flushPublish(): void {
+  probeSection("publish.flush", flushPublishNow);
+}
+
+function flushPublishNow(): void {
   publishScheduled = false;
   if (shellWindow === null || browser === null || shellWindow.isDestroyed()) {
     tabsPublishPending = false;
@@ -2522,35 +2755,46 @@ function flushPublish(): void {
     return;
   }
   const shelf = requireSidebar();
+  const controller = browser;
   if (tabsPublishPending) {
     // An anchored tab's title and favicon are the entry's too, so a pin whose
     // page is closed keeps showing what it last was.
-    browser.persistSession();
-    for (const tab of browser.allTabs()) {
-      if (tab.anchorId !== null && !tab.loading)
-        shelf.syncAnchor(tab.spaceId, tab.anchorId, tab.title, tab.faviconUrl);
-    }
+    // (The spaces trued up first, if page events left that owed: the session and the snapshot read them.)
+    controller.settleTabGroups();
+    probeSection("publish.persistSession", () => controller.persistSessionSoon());
+    probeSection("publish.syncAnchors", () => {
+      for (const tab of controller.allTabs()) {
+        if (tab.anchorId !== null && !tab.loading)
+          shelf.syncAnchor(tab.spaceId, tab.anchorId, tab.title, tab.faviconUrl);
+      }
+    });
   }
   const tabsChanged = tabsPublishPending;
   const runChanged = runPublishPending;
   // A terminal no tab names any more (its tab closed, or gone elsewhere) has its shell closed (docs/terminal.md §3).
-  if (tabsChanged) terminals?.retain(browser.allTabs().flatMap((tab) => terminalUrlId(tab.url) ?? []));
+  if (tabsChanged) probeSection("publish.terminals", () => terminals?.retain(controller.allTabs().flatMap((tab) => terminalUrlId(tab.url) ?? [])));
   // A live share ends with its space or its Profile, and follows its tabs (docs/live-share.md §6.1).
-  if (tabsChanged) liveShare?.refresh();
+  if (tabsChanged) probeSection("publish.liveShare", () => liveShare?.refresh());
   // Extensions hear of their tabs once per tick, coalesced (docs/extensions.md §5 `tabs.onUpdated`).
-  if (tabsChanged) extensions?.tabsChanged();
+  if (tabsChanged) probeSection("publish.extensions", () => extensions?.tabsChanged());
   tabsPublishPending = false;
   runPublishPending = false;
   if (!tabsChanged && !runChanged) return;
   // The live run, not a clone: IPC serializes at send time, and the scoping
   // below only reads it.
-  const { run, threads, ...tabs } = browser.snapshot(
+  const { run, threads, ...tabs } = probeSection("publish.snapshot", () => controller.snapshot(
     runs?.peek() ?? null,
-    shelf.get(browser.activeSpaceId()),
+    shelf.get(controller.activeSpaceId()),
     runChanged ? (runs?.threads() ?? []) : [],
     // (The conversation of the space in front, as the hub has it: shown there whatever tab it started on.)
     (runs?.frontGroup() ?? null) !== null,
-  );
+  ));
+  if (tabsChanged && probeEnabled()) {
+    // (Probe only: how many tab snapshots repeat the one before them word for word.)
+    const text = JSON.stringify(tabs);
+    probeCount(text === lastTabsProbeText ? "publish.tabs.same" : "publish.tabs.changed");
+    lastTabsProbeText = text;
+  }
   if (tabsChanged) shellWindow.webContents.send(IPC.snapshotChanged, tabs);
   // A Space switch can scope the same run in or out of view: that is a run
   // publish too, even though nothing in the run changed.
@@ -2572,7 +2816,7 @@ function flushPublish(): void {
   // `completed` before its answer is published, so this publish carries the
   // answer and takes the light off the page together. A cloud run names no
   // tab here: its light is on its live view, not on these panes.
-  browser.setAgentGlow(agentDrivenTabId(run));
+  probeSection("publish.agentGlow", () => controller.setAgentGlow(agentDrivenTabId(run)));
 }
 
 function publishGlance(glance: GlanceState | null): void {
@@ -2601,12 +2845,9 @@ function publishDownloads(downloads: BrowserDownload[]): void {
   shellWindow.webContents.send(IPC.downloadsChanged, downloads);
 }
 
-function publishFind(state: FindState): void {
-  if (shellWindow === null || shellWindow.isDestroyed()) return;
-  shellWindow.webContents.send(IPC.findChanged, state);
-  const layer = findLayer;
+/** The find bar's view at the top-right of the page in use (its box only). */
+function placeFindLayer(layer: ChromeOverlayView, state: FindState): void {
   const pane = browser?.activePaneBounds() ?? null;
-  if (layer === null) return;
   // A description is longer than a word: smart mode gets a wider bar.
   const width =
     pane === null
@@ -2625,16 +2866,26 @@ function publishFind(state: FindState): void {
           height: height + FIND_BAR_ROOM.top + FIND_BAR_ROOM.bottom,
         },
   );
+}
+
+/** The find state, told to the shell and the find bar's view — which, open, is placed, raised and (unless `focus` is false) given the keyboard. */
+function publishFind(state: FindState, focus = true): void {
+  if (shellWindow === null || shellWindow.isDestroyed()) return;
+  shellWindow.webContents.send(IPC.findChanged, state);
+  const layer = findLayer;
+  if (layer === null) return;
+  placeFindLayer(layer, state);
   layer.setVeiled(shellState.veiled);
   layer.setShown(state.open);
   if (state.open) {
     layer.raise();
-    layer.webContents.send(IPC.findChanged, state);
-    layer.webContents.focus();
+    layer.send(IPC.findChanged, state);
+    if (!focus) return;
+    layer.focus();
     const focusRetry = setTimeout(() => {
       if (browser?.findState().open !== true || findLayer !== layer) return;
-      layer.webContents.focus();
-      layer.webContents.send(IPC.findChanged, state);
+      layer.focus();
+      layer.send(IPC.findChanged, state);
     }, 60);
     focusRetry.unref();
   }
@@ -2790,6 +3041,7 @@ async function createWindow(): Promise<void> {
     },
   });
   shellWindow = window;
+  applyShellPerfCss(window.webContents);
   const preload = join(currentDir, "../preload/index.cjs");
   const tabPreload = join(currentDir, "../preload/tab.cjs");
   const rendererUrl = process.env["ELECTRON_RENDERER_URL"];
@@ -2798,38 +3050,55 @@ async function createWindow(): Promise<void> {
     id: "drag",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
   });
+  // The other views' pages are opened in the drag layer's, so all of them live in its renderer rather than one each
+  // (perfFlag "overlay-shared-process", ./chrome-view.ts): adopted once it has loaded — or given a renderer of their own,
+  // not opened there in time — each is put where it belongs in the stack if it is already to be shown.
+  const sharedHost = perfFlag("overlay-shared-process", true) ? { host: dragView, adopted: () => restackChromeViews() } : {};
   const findView = new ChromeOverlayView(window, {
     id: "find",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   const bookmarkView = new ChromeOverlayView(window, {
     id: "bookmark",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   const noticeView = new ChromeOverlayView(window, {
     id: "notice",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   const notchView = new ChromeOverlayView(window, {
     id: "notch",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   notchLayer = notchView;
   const notchButtonsView = new ChromeOverlayView(window, {
     id: "notch-buttons",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   notchButtonsLayer = notchButtonsView;
   const notchFanView = new ChromeOverlayView(window, {
     id: "notch-fan",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   notchFanLayer = notchFanView;
   notchFanBox = null;
@@ -2849,6 +3118,7 @@ async function createWindow(): Promise<void> {
           // Same trusted, app-owned CommonJS preload as the chrome views (chrome-view.ts).
           sandbox: false,
           backgroundThrottling: false,
+          ...chromeViewCachePreferences(),
         },
       });
       view.setBackgroundColor("#00000000");
@@ -2880,15 +3150,19 @@ async function createWindow(): Promise<void> {
     id: "shelf",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   shelfLayer = shelfView;
   const pipView = new ChromeOverlayView(window, {
     id: "pip",
     preload,
     placed: checkNotchCover,
+    recovered: overlaysRecovered,
+    ...sharedHost,
   });
   pipLayer = pipView;
-  pipView.webContents.on("before-mouse-event", (_event, mouse) => deskPipPress.mouse(mouse));
+  pipView.withContents((contents) => contents.on("before-mouse-event", (_event, mouse) => deskPipPress.mouse(mouse)));
   const notices = new NoticeLayer(
     noticeView,
     window,
@@ -2903,25 +3177,17 @@ async function createWindow(): Promise<void> {
   dragLayer = dragView;
   findLayer = findView;
   bookmarkLayer = bookmarkView;
-  for (const contents of [
-    window.webContents,
-    dragView.webContents,
-    findView.webContents,
-    bookmarkView.webContents,
-    noticeView.webContents,
-    notchView.webContents,
-    notchButtonsView.webContents,
-    notchFanView.webContents,
-    shelfView.webContents,
-    pipView.webContents,
-  ]) {
+  const relayInput = (contents: WebContents): void => {
     contents.on("before-input-event", (event, input) => {
       relayChromeInput(event, input, contents);
     });
     contents.on("input-event", (_event, input) => {
-      if (input.type === "mouseDown" || input.type === "mouseWheel") disarmTabSwitcher();
+      if (input.type === "mouseDown" || input.type === "mouseWheel") disarmKeyHolds(input.type === "mouseDown");
     });
-  }
+  };
+  relayInput(window.webContents);
+  // (A view whose page its host opens has its contents once that page is open: hooked then.)
+  for (const view of [dragView, findView, bookmarkView, noticeView, notchView, notchButtonsView, notchFanView, shelfView, pipView]) view.withContents(relayInput);
   window.on("blur", () => {
     forgetKeyGestures();
     deskPipPress.cancel();
@@ -2929,26 +3195,48 @@ async function createWindow(): Promise<void> {
   sidebarWatch = new SidebarWatch(window);
   paneToolbarWatch = new PaneToolbarWatch(window);
   syncSidebarEntryWatch();
+  if (learnedOrigins === null && (perfFlag("preconnect-learned", false) || perfFlag("preconnect-learned-header", false))) learnedOrigins = persistedLearnedOrigins(learnedOriginsFile());
+  // What is up of the chrome views, put back over the pages in their order: as each tab's view is added, and as a
+  // view whose page its host opened comes in shown.
+  function restackChromeViews(): void {
+    // An extension's panel first: over the pages, under the find bar, the toasts and the desk's own views.
+    extensions?.raisePanel();
+    if (findView.shown) findView.raise();
+    if (bookmarkView.shown) bookmarkView.raise();
+    if (noticeView.shown) noticeView.raise();
+    if (notchView.shown) notchView.raise();
+    // (The pill's buttons just under the nub's view, the nub's menu over it, and the prompt over them all.)
+    if (notchButtonsView.shown) notchButtonsView.raise(notchView);
+    if (notchFanView.shown) notchFanView.raise();
+    if (deskBarView?.shown === true) deskBarView.raise();
+    if (shelfView.shown) shelfView.raise();
+    if (pipView.shown) pipView.raise();
+    // Last, so a drag in progress keeps the pointer over a tab view that
+    // was created under it.
+    dragView.raise();
+  }
+  // The chrome views' renderer died — one renderer for all nine, with overlay-shared-process — and their pages are back
+  // (./chrome-view.ts brings them back, out of the window meanwhile): put back in their order, each is told what it shows
+  // as it is told after its first load (its page also asks, as it mounts), and the keyboard goes back to the one that had
+  // it if it is still up — else to the page, as a notice gives it back — unless something else has taken it since.
+  function overlaysRecovered(views: readonly ChromeOverlayView[], keyboard: ChromeOverlayView | null): void {
+    if (window.isDestroyed()) return;
+    if (views.includes(findView) && browser !== null) publishFind(browser.findState(), false);
+    if (views.includes(bookmarkView)) syncBookmarkLayer();
+    if (views.includes(noticeView)) notices.loaded();
+    if (views.includes(notchView) || views.includes(notchButtonsView) || views.includes(notchFanView)) applyDeskNotch();
+    if (views.includes(shelfView)) applyDeskShelf();
+    if (views.includes(pipView)) applyDeskPip();
+    // (Last: whatever the replays raised, the views that are up end in their order, the drag layer on top.)
+    restackChromeViews();
+    if (keyboard === null) return;
+    if (keyboard.shown) keyboard.focus();
+    else if (browser?.focusActivePage() !== true) window.webContents.focus();
+  }
   browser = new BrowserController(
     window,
     publish,
-    () => {
-      // An extension's panel first: over the pages, under the find bar, the toasts and the desk's own views.
-      extensions?.raisePanel();
-      if (findView.shown) findView.raise();
-      if (bookmarkView.shown) bookmarkView.raise();
-      if (noticeView.shown) noticeView.raise();
-      if (notchView.shown) notchView.raise();
-      // (The pill's buttons just under the nub's view, the nub's menu over it, and the prompt over them all.)
-      if (notchButtonsView.shown) notchButtonsView.raise(notchView);
-      if (notchFanView.shown) notchFanView.raise();
-      if (deskBarView?.shown === true) deskBarView.raise();
-      if (shelfView.shown) shelfView.raise();
-      if (pipView.shown) pipView.raise();
-      // Last, so a drag in progress keeps the pointer over a tab view that
-      // was created under it.
-      dragView.raise();
-    },
+    restackChromeViews,
     tabPreload,
     publishGlance,
     publishMedia,
@@ -2958,7 +3246,8 @@ async function createWindow(): Promise<void> {
     touchIdConfigured,
     requireSpaces(),
     requireTabSessions(),
-    () => store.get(),
+    // (Read many times a second — every layout, keystroke and find-state publish reads a value or two.)
+    leanSettingsReads ? () => store.peek() as DesktopSettings : () => store.get(),
     relayChromeInput,
     readAloud,
     publishReadAloud,
@@ -2972,6 +3261,7 @@ async function createWindow(): Promise<void> {
     },
     {
       onArchiveTab: (id, contents) => watchtower?.attach(id, contents),
+      ...(learnedOrigins === null ? {} : { learnedOrigins }),
       archiveResponse: (url, spaceId) => watchtower?.respond(url, spaceId) ?? null,
       ...(shields === null ? {} : { shields }),
       // A group made by hand is named by the fast model from its tabs — under the same switch as
@@ -2979,7 +3269,7 @@ async function createWindow(): Promise<void> {
       nameTabGroup: nameTabGroupHook,
       // A spec that scripts the answer (PISTACHIO_FIND_SCRIPT) gets its script;
       // everything else gets the account's model, or none (docs/smart-find.md §9).
-      findModel: () => scriptedFindModelFromEnv(process.env) ?? configuredIntentModel()?.model ?? null,
+      findModel: () => (leanSettingsReads && !findScripted ? null : scriptedFindModelFromEnv(process.env)) ?? configuredIntentModel()?.model ?? null,
       prepareSpaceSession: async (target, spaceId, kind, partition) => {
         if (egress !== null) await egress.applyProxy(target, spaceId, partition);
         // A Profile's Chrome extensions load before its page does, when it has any on (docs/extensions.md §4).
@@ -2995,7 +3285,7 @@ async function createWindow(): Promise<void> {
         // The grab key held through a press is not a tap of it, nor a switcher hold
         // (the page never sees this press, so its pointer never disarms the hold).
         doubleShift.reset();
-        disarmTabSwitcher();
+        disarmKeyHolds();
         if (shellWindow !== null && !shellWindow.isDestroyed()) shellWindow.webContents.send(IPC.deskGrab, grab);
       },
       // The rest of a grabbed press rides the drag layer's channel: the shell
@@ -3018,7 +3308,7 @@ async function createWindow(): Promise<void> {
         if (shellWindow === null || shellWindow.isDestroyed()) return;
         shellWindow.webContents.send(IPC.tabSwitcherThumbnail, thumbnail);
       },
-      onPointerInput: disarmTabSwitcher,
+      onPointerInput: () => disarmKeyHolds(),
       // What makes a space (tab group) the person's, beyond their own hand (docs/spaces.md §2): a Stack with
       // something in it (an entry may stand empty, never deleted), and a conversation bound to it whose thread is
       // still there (a binding outlives a thread the store pruned). Read from memory, on every reconcile.
@@ -3059,7 +3349,7 @@ async function createWindow(): Promise<void> {
         // bookmark toast) keeps the keyboard: it is the shell's, drawn in a
         // view of its own.
         for (const layer of [findLayer, bookmarkLayer])
-          if (layer !== null && layer.shown && !layer.webContents.isDestroyed() && layer.webContents.isFocused()) return;
+          if (layer !== null && layer.shown && layer.isFocused()) return;
         shellWindow.webContents.focus();
       },
       // The desk's prompt over the pages, typed in: the keyboard there is the shell's own (./desk-bar-view.ts).
@@ -3147,6 +3437,17 @@ async function createWindow(): Promise<void> {
   };
   sizeDragLayer();
   window.on("resize", sizeDragLayer);
+  // (The switch: the nub's views follow the desk's corner as the window is resized, with the pages under them.)
+  if (resizeMainGeometry)
+    window.on("resize", () => {
+      // (The find bar with the page in use, which BrowserController has placed by now: its box only.)
+      if (findLayer !== null && browser !== null) placeFindLayer(findLayer, browser.findState());
+      if (deskNotchShell?.for === undefined || deskNotch === null) return;
+      const placed = followedNotch(deskNotchShell, window);
+      if (placed === null || sameNotchPlace(placed, deskNotch)) return;
+      deskNotch = placed;
+      applyDeskNotch();
+    });
   // Fullscreen keeps the traffic lights in the top-edge titlebar; leaving it
   // returns them to the compact sidebar's rule (applyWindowButtons).
   window.on("enter-full-screen", () => applyWindowButtons());
@@ -3225,8 +3526,7 @@ async function createWindow(): Promise<void> {
   const offBookmarks = requireBookmarks().onChange((next) => {
     if (!window.isDestroyed())
       window.webContents.send(IPC.bookmarksChanged, next);
-    if (!bookmarkView.webContents.isDestroyed())
-      bookmarkView.webContents.send(IPC.bookmarksChanged, next);
+    bookmarkView.send(IPC.bookmarksChanged, next);
   });
   // Metadata only, so a keystroke in one note never serialises the library
   // (docs/notes.md §3); it is also how a note edited on another device
@@ -3269,7 +3569,7 @@ async function createWindow(): Promise<void> {
     const shown = shownSettings(next);
     window.webContents.send(IPC.settingsChanged, shown);
     for (const view of [dragView, findView, bookmarkView, noticeView, notchView, notchButtonsView, notchFanView, shelfView, pipView])
-      if (!view.webContents.isDestroyed()) view.webContents.send(IPC.settingsChanged, shown);
+      view.send(IPC.settingsChanged, shown);
     deskGlass?.picture?.send(IPC.settingsChanged, shown);
   };
   sendSettings = tellSettings;
@@ -3302,7 +3602,7 @@ async function createWindow(): Promise<void> {
   // longer report the pointerup. Either way the window would be left unable
   // to take a click.
   window.webContents.on("did-finish-load", () => setDragCapture(null));
-  dragView.webContents.on("render-process-gone", () => setDragCapture(null));
+  dragView.withContents((contents) => contents.on("render-process-gone", () => setDragCapture(null)));
 
   // The shell opens one window of its own: the desk's prompt, which main makes a view over the pages (./desk-bar-view.ts).
   const barView = new DeskBarView(window, {
@@ -3323,7 +3623,7 @@ async function createWindow(): Promise<void> {
       // prompt's document is another's: without this a shortcut struck while writing in the prompt reached nothing.)
       contents.on("before-input-event", (event, input) => relayExtensionPanelKeys(event, input, contents));
       contents.on("input-event", (_event, input) => {
-        if (input.type === "mouseDown" || input.type === "mouseWheel") disarmTabSwitcher();
+        if (input.type === "mouseDown" || input.type === "mouseWheel") disarmKeyHolds(input.type === "mouseDown");
       });
     },
   });
@@ -3332,10 +3632,7 @@ async function createWindow(): Promise<void> {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   // The shell installs the React shortcut handler. The two utility views do
   // not, so main relays a configured binding caught there to the shell.
-  dragView.webContents.on("before-input-event", nativeChromeShortcut);
-  findView.webContents.on("before-input-event", nativeChromeShortcut);
-  bookmarkView.webContents.on("before-input-event", nativeChromeShortcut);
-  noticeView.webContents.on("before-input-event", nativeChromeShortcut);
+  for (const view of [dragView, findView, bookmarkView, noticeView]) view.withContents((contents) => contents.on("before-input-event", nativeChromeShortcut));
 
   if (rendererUrl !== undefined) {
     await loadDevShell(window, rendererUrl);
@@ -3407,6 +3704,7 @@ async function createWindow(): Promise<void> {
     notchButtonsLayer = null;
     notchFanLayer = null;
     deskNotch = null;
+    deskNotchText = "";
     screen.off("display-metrics-changed", syncDeskGlass);
     screen.off("display-removed", syncDeskGlass);
     deskGlass?.dispose();
@@ -3725,15 +4023,8 @@ const screenshots = new Screenshots({
   window: () => (shellWindow === null || shellWindow.isDestroyed() ? null : shellWindow),
   radiusOf: (contents) => browser?.pageViewRadius(contents) ?? 0,
   fullscreenPage: () => browser?.fullscreenPageBounds() ?? null,
-  keyboardHolder: () => browser?.pageWithKeyboard() ?? utilityWithKeyboard()?.webContents ?? null,
-  giveKeyboardBack: (contents) => {
-    const layer = [findLayer, bookmarkLayer].find((candidate) => candidate !== null && candidate.webContents.id === contents.id) ?? null;
-    if (layer === null) browser?.giveKeyboardBack(contents);
-    else {
-      utilityKeyboardBack = { layer, until: Date.now() + UTILITY_KEYBOARD_WAIT_MS };
-      settleUtilityKeyboard();
-    }
-  },
+  keyboardHolder: keyboardHolderNow,
+  giveKeyboardBack: giveKeyboardBackTo,
   // (The notch view is the Bar's nub over a live page: no screenshot has the Bar in it — screenshot.ts takes it down.)
   leftOut: (contents) => chromeViewOf(contents) === "notice" || chromeViewOf(contents) === "notch" || chromeViewOf(contents) === "notch-buttons" || chromeViewOf(contents) === "notch-fan",
 });
@@ -3748,21 +4039,63 @@ const UTILITY_KEYBOARD_WAIT_MS = 1_500;
 /** The utility view with a field that has the keyboard (the find bar, the bookmark card), or null. */
 function utilityWithKeyboard(): ChromeOverlayView | null {
   for (const layer of [findLayer, bookmarkLayer])
-    if (layer !== null && layer.shown && !layer.webContents.isDestroyed() && layer.webContents.isFocused()) return layer;
+    if (layer !== null && layer.shown && layer.isFocused()) return layer;
   return null;
+}
+
+/**
+ * The view that has the keyboard, if not the shell: a page (a tab's, a Glance's), a utility view's field (the find
+ * bar, the bookmark card), or the desk's prompt — for an overlay that takes the keyboard to give it back to.
+ */
+function keyboardHolderNow(): WebContents | null {
+  const prompt = deskBarView?.shown === true ? deskBarView.webContents : null;
+  return (
+    browser?.pageWithKeyboard() ??
+    utilityWithKeyboard()?.webContents ??
+    (prompt !== null && !prompt.isDestroyed() && prompt.isFocused() ? prompt : null)
+  );
+}
+
+/** Give `contents` (keyboardHolderNow's) the keyboard back once it is on screen again: the overlay that took it is going. */
+function giveKeyboardBackTo(contents: WebContents): void {
+  if (contents.isDestroyed()) return;
+  const layer = [findLayer, bookmarkLayer].find((candidate) => candidate !== null && candidate.owns(contents)) ?? null;
+  if (layer !== null) {
+    utilityKeyboardBack = { layer, until: Date.now() + UTILITY_KEYBOARD_WAIT_MS };
+    settleUtilityKeyboard();
+  } else if (contents === deskBarView?.webContents) {
+    promptKeyboardBack = Date.now() + UTILITY_KEYBOARD_WAIT_MS;
+    settlePromptKeyboard();
+  } else if (browser?.isPageContents(contents) === true) browser.giveKeyboardBack(contents);
+  // (Any other view — the nub's, an extension's panel — is left as it is: none of them takes the keyboard back.)
+}
+
+/** Until when the desk's prompt is to have the keyboard back once it is over the pages again (its veil lifted), or 0. */
+let promptKeyboardBack = 0;
+
+function settlePromptKeyboard(): void {
+  if (promptKeyboardBack === 0) return;
+  const prompt = deskBarView?.webContents ?? null;
+  if (prompt === null || prompt.isDestroyed() || Date.now() > promptKeyboardBack) {
+    promptKeyboardBack = 0;
+    return;
+  }
+  if (deskBarView?.shown !== true) return;
+  promptKeyboardBack = 0;
+  prompt.focus();
 }
 
 /** Hand the keyboard back to the utility view waiting for it, once it is on screen; forget it after a while. */
 function settleUtilityKeyboard(): void {
   const back = utilityKeyboardBack;
   if (back === null) return;
-  if (back.layer.webContents.isDestroyed() || Date.now() > back.until || !back.layer.shown) {
+  if (back.layer.webContents === null || back.layer.isDestroyed() || Date.now() > back.until || !back.layer.shown) {
     utilityKeyboardBack = null;
     return;
   }
   if (!back.layer.onScreen) return;
   utilityKeyboardBack = null;
-  back.layer.webContents.focus();
+  back.layer.focus();
 }
 
 /** The address of the top frame above `frame` (the site being visited), or null when it is gone. */
@@ -4151,6 +4484,13 @@ function installIpc(): void {
         return { type: "status", ...tabTidy.status() };
     }
   });
+  // The performance switches, for the shell's preload (perf-flags.ts): it cannot read the environment.
+  ipcMain.on(IPC.perfFlags, (event) => {
+    event.returnValue = perfFlagState();
+  });
+  ipcMain.on(IPC.tabPrewarm, (event, tabId: unknown) => {
+    if (isShell(event.sender)) requireBrowser().prewarmTab(typeof tabId === "string" ? tabId : null);
+  });
   ipcMain.on(IPC.layoutSet, (_event, layout: BrowserLayout) => {
     requireBrowser().setLayout(layout);
     publishFind(requireBrowser().findState());
@@ -4167,6 +4507,11 @@ function installIpc(): void {
   );
   ipcMain.handle(IPC.overlaySet, (event, active: unknown) => {
     if (isShell(event.sender)) requireBrowser().setOverlay(active === true);
+  });
+  // The address bar's active row (NativeSurfaceApi.warmAddress): its destination's connection, warmed before ↵.
+  ipcMain.on(IPC.addressWarm, (event, tabId: unknown, url: unknown, likely: unknown) => {
+    if (!isShell(event.sender) || typeof url !== "string" || (tabId !== null && typeof tabId !== "string")) return;
+    browser?.warmAddress(tabId, url, likely === true);
   });
   ipcMain.on(IPC.deskSet, (event, state: unknown) => {
     if (!isShell(event.sender)) return;
@@ -4368,6 +4713,7 @@ function installIpc(): void {
   ipcMain.on(IPC.shellStateSet, (event, state: unknown) => {
     if (!isShell(event.sender) || !isShellState(state)) return;
     const switcherEnded = shellState.tabSwitcherOpen && !state.tabSwitcherOpen;
+    const veilChanged = shellState.veiled !== state.veiled;
     shellState = state;
     shellStateReported = true;
     if (switcherEnded) {
@@ -4385,14 +4731,18 @@ function installIpc(): void {
     notchLayer?.setVeiled(state.veiled);
     notchButtonsLayer?.setVeiled(state.veiled);
     notchFanLayer?.setVeiled(state.veiled);
+    // The glass under the nub follows the nub's view off and back on: said here, since the shell's word about the nub
+    // — the same nub as before the veil — no longer puts everything again (skip-repeat-nub-frames).
+    if (veilChanged) syncDeskGlass();
     deskBarView?.setVeiled(state.veiled);
     shelfLayer?.setVeiled(state.veiled);
     pipLayer?.setVeiled(state.veiled);
     // An extension's panel is never over the shell's sheets, ⌘L or Settings (its veil).
     extensions?.reveil();
     syncBookmarkLayer();
-    // A utility view the screenshot selector veiled is back: its field has the keyboard again.
+    // A utility view the screenshot selector (or the shortcut sheet) veiled is back: its field has the keyboard again.
     settleUtilityKeyboard();
+    settlePromptKeyboard();
   });
   // ── The drag layer: shell → main → layer, and the samples back ──────────
   ipcMain.on(IPC.dragCaptureSet, (event, cursor: unknown) => {
@@ -4403,7 +4753,7 @@ function installIpc(): void {
   });
   ipcMain.on(IPC.tabDragVisualSet, (event, visual: unknown) => {
     if (!isShell(event.sender) || dragLayer === null) return;
-    dragLayer.webContents.send(
+    dragLayer.send(
       IPC.tabDragVisualChanged,
       visual === null || isTabDragVisual(visual) ? visual : null,
     );
@@ -4644,7 +4994,22 @@ function installIpc(): void {
   });
   ipcMain.on(IPC.deskNotchSet, (event, frame: unknown) => {
     if (!isShell(event.sender) || (frame !== null && !isDeskNotchFrame(frame))) return;
-    deskNotch = frame;
+    // The shell says the nub again as it stands — both its stage's resize watch and the window's say each step of a
+    // resize — and the views' boxes, the nub views' frames and the glass would all be put again as they are: what else
+    // moves them (the veil, a view stacked over the nub, the appearance) puts them itself.
+    const text = skipRepeatNubFrames || probeEnabled() ? JSON.stringify(frame) : "";
+    const same = text === deskNotchText && deskNotch !== null && frame !== null;
+    if (probeEnabled()) probeCount(same ? "deskNotch.same" : "deskNotch.changed");
+    if (skipRepeatNubFrames && same) return;
+    deskNotchText = text;
+    deskNotchShell = frame;
+    const placed = followedNotch(frame, shellWindow);
+    // (The switch: where the window's resize has already put the views, a word that says the same lays nothing again.)
+    if (resizeMainGeometry && placed !== null && deskNotch !== null && placed.for !== undefined && sameNotchPlace(placed, deskNotch)) {
+      deskNotch = placed;
+      return;
+    }
+    deskNotch = placed;
     applyDeskNotch();
   });
   // (The nub's picture reads the nub it paints, which it keeps while the view is away.)
@@ -4702,11 +5067,12 @@ function installIpc(): void {
     });
   });
   ipcMain.handle(IPC.browsingDataClear, async () => {
-    const partition = session.fromPartition(
-      spacePartition(requireBrowser().activeSpaceId()),
-    );
+    // (Named once: the Profile in front may be another by the time its storage is gone.)
+    const name = spacePartition(requireBrowser().activeSpaceId());
+    const partition = session.fromPartition(name);
     await partition.clearStorageData();
     await partition.clearCache();
+    forgetLearnedOrigins(name);
   });
   ipcMain.handle(
     IPC.appInfo,
@@ -5348,7 +5714,7 @@ function setDragCapture(cursor: DragCursor | null): void {
   dragCaptureCursor = cursor;
   // A drag has the pointer: the hidden sidebar's edge brings nothing out meanwhile.
   syncSidebarEntryWatch();
-  layer.webContents.send(IPC.dragCaptureChanged, cursor);
+  layer.send(IPC.dragCaptureChanged, cursor);
   if (cursor !== null) {
     // Above the tab views and sidebar: nothing else may take the pointer for
     // this gesture.
@@ -5357,13 +5723,13 @@ function setDragCapture(cursor: DragCursor | null): void {
     return;
   }
   layer.setShown(false);
-  layer.webContents.send(IPC.tabDragVisualChanged, null);
+  layer.send(IPC.tabDragVisualChanged, null);
   // A desk page grabbed with the grab key may never have heard its release — the layer took it.
   browser?.releaseDeskGrab();
   deskPipPress.end();
   // The pointerdown that ended over the layer left the keyboard there; a
   // A hidden utility view must never keep keyboard focus.
-  if (layer.webContents.isFocused()) shellWindow.webContents.focus();
+  if (layer.isFocused()) shellWindow.webContents.focus();
 }
 
 function isShell(sender: Electron.WebContents): boolean {
@@ -5399,23 +5765,23 @@ function appBuild(): {
 
 /** Which chrome view a message came from, or null for anything else (the shell included). */
 function chromeViewOf(sender: Electron.WebContents): ChromeViewId | null {
-  if (dragLayer !== null && sender.id === dragLayer.webContents.id)
+  if (dragLayer !== null && dragLayer.owns(sender))
     return dragLayer.id;
-  if (findLayer !== null && sender.id === findLayer.webContents.id)
+  if (findLayer !== null && findLayer.owns(sender))
     return findLayer.id;
-  if (bookmarkLayer !== null && sender.id === bookmarkLayer.webContents.id)
+  if (bookmarkLayer !== null && bookmarkLayer.owns(sender))
     return bookmarkLayer.id;
-  if (noticeLayer !== null && sender.id === noticeLayer.view.webContents.id)
+  if (noticeLayer !== null && noticeLayer.view.owns(sender))
     return noticeLayer.view.id;
-  if (notchLayer !== null && sender.id === notchLayer.webContents.id)
+  if (notchLayer !== null && notchLayer.owns(sender))
     return notchLayer.id;
-  if (notchButtonsLayer !== null && sender.id === notchButtonsLayer.webContents.id)
+  if (notchButtonsLayer !== null && notchButtonsLayer.owns(sender))
     return notchButtonsLayer.id;
-  if (notchFanLayer !== null && sender.id === notchFanLayer.webContents.id)
+  if (notchFanLayer !== null && notchFanLayer.owns(sender))
     return notchFanLayer.id;
-  if (shelfLayer !== null && sender.id === shelfLayer.webContents.id)
+  if (shelfLayer !== null && shelfLayer.owns(sender))
     return shelfLayer.id;
-  if (pipLayer !== null && sender.id === pipLayer.webContents.id)
+  if (pipLayer !== null && pipLayer.owns(sender))
     return pipLayer.id;
   return null;
 }
@@ -5665,6 +6031,7 @@ function reapStaleInstance(): void {
 if (hasSingleInstanceLock) {
   reapStaleInstance();
   app.on("will-quit", () => {
+    learnedOrigins?.flush();
     const pidPath = join(app.getPath("userData"), "instance.pid");
     try {
       // Only this process's own registration is cleaned up: a successor
@@ -5779,7 +6146,9 @@ app.whenReady().then(async () => {
     const root = resolve(currentDir, "../renderer");
     const target = resolve(root, `.${decodeURIComponent(url.pathname)}`);
     const path = relative(root, target);
-    if (url.hostname !== "shell" || path.startsWith("..") || isAbsolute(path)) return new Response("Not found", { status: 404 });
+    // (The chrome views' pages are served from a host of their own under perfFlag "overlay-code-cache", ./chrome-view.ts.)
+    const host = url.hostname === "shell" || (url.hostname === "chrome" && chromePagesOnAppScheme);
+    if (!host || path.startsWith("..") || isAbsolute(path)) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(target).href);
   });
   protocol.handle("pistachio", (request) => {

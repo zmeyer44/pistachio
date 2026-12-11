@@ -6,7 +6,7 @@ import type { BrowserTabInfo, ShellSnapshot } from "@pistachio/shell-contracts/i
 import { isDeskUndoKey } from "@pistachio/shell-contracts/desk";
 import { isShellPageUrl } from "@pistachio/shell-contracts/shell-pages";
 import { isHomeGroup, spaceShowsTabs, tabGroupTitle, type TabGroupInfo } from "@pistachio/shell-contracts/tab-groups";
-import { nativeApi, shellApi } from "../../api";
+import { nativeApi, perfFlag, shellApi } from "../../api";
 import { agentActivity } from "../../lib/desk/agent";
 import { useGroupContexts, useGroupContextsLoaded } from "../../lib/desk/group-context";
 import { useFileWindows } from "../../lib/desk/group-files";
@@ -338,6 +338,7 @@ export default function DeskSurface() {
         const { spaceExit, spaceArrival } = useAppStore.getState().settings.layout;
         return { exit: spaceExit, arrival: spaceArrival };
       },
+      liveArrival: () => perfFlag("switch-live-arrival", false),
       hasLivePage: (tabId) => {
         // A document is the shell's own, drawn always.
         if (!isTabWindow(tabId)) return false;

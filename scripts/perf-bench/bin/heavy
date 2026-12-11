@@ -1,0 +1,12 @@
+#!/bin/sh
+# usage: heavy [--solo] <command...>
+#
+# The machine-wide queue for heavy work (app builds, app/browser launches, benchmark runs), first come first served.
+#   heavy <cmd>         a SHARED turn: at most two shared jobs run at once. For builds, smoke tests, harness debugging,
+#                       functional probes, memory footprints, event counts: anything whose result does not depend on
+#                       another job's CPU use.
+#   heavy --solo <cmd>  a turn ALONE on the machine's queue: nothing else from the queue runs meanwhile. Only for the
+#                       final timing series you will publish (latencies, frame times, CPU %). It waits longer.
+# Either way: keep a turn under ~4 minutes, queue ONE job at a time (not a pile of batches), never hold a turn while
+# you read or think, and never launch an app or browser outside the queue. Waiting many minutes is normal.
+exec /bin/zsh "$(dirname "$0")/heavy-queue" "$@"

@@ -2,7 +2,8 @@ import React, { Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import { chromeViewFromHash, type ChromeViewId } from "@pistachio/shell-contracts/chrome";
 import type { LiveHostApi } from "@pistachio/shell-contracts/live-share";
-import { setShellApi, SurfaceProvider, ThemeRuntime } from "@pistachio/shell-ui";
+import { App as ShellApp, setShellApi, SurfaceProvider, ThemeRuntime } from "@pistachio/shell-ui";
+import { shellPerf } from "@pistachio/shell-ui/lib/perf.js";
 import { liveHostBridge } from "./live-host-bridge";
 import "./styles.css";
 
@@ -55,6 +56,13 @@ const LiveHostApp = React.lazy(() =>
 
 if (view !== null) document.body.dataset["chromeView"] = view;
 
+// The shell itself, mounted as it is rather than through React.lazy (perfFlag "shell-direct-mount"): this entry has
+// already evaluated it (the index above names App), but a lazy root under the <Suspense> below first commits the empty
+// fallback, and React 19 then holds the content back until 300 ms after that fallback (FALLBACK_THROTTLE_MS, so that
+// reveals do not flash): measured 2026-12-09, the shell's main thread sat idle ~280 ms at every launch and reload, the
+// window up and empty, before the chrome's first commit.
+const directMount = view === null && shellPerf("shell-direct-mount", true);
+
 function Root({ view }: { view: ChromeViewId | null }) {
   switch (view) {
     case "drag":
@@ -80,7 +88,7 @@ function Root({ view }: { view: ChromeViewId | null }) {
     case "live-host":
       return <LiveHostApp />;
     case null:
-      return <App />;
+      return directMount ? <ShellApp /> : <App />;
   }
 }
 

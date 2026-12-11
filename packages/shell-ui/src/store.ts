@@ -37,7 +37,7 @@ import type {
   WorkspaceSyncStatus,
 } from "@pistachio/shell-contracts/ipc";
 import { DEFAULT_SETTINGS, type DesktopSettings, type SettingsPatch, type SettingsSection } from "@pistachio/shell-contracts/settings";
-import type { SidebarCommand } from "@pistachio/shell-contracts/sidebar";
+import { entryPageOf, type SidebarCommand } from "@pistachio/shell-contracts/sidebar";
 import { anchorGroupTabIds, type TabGroupCommand, type TabGroupCommandResult } from "@pistachio/shell-contracts/tab-groups";
 import { tidyDidSomething, tidySummaryText, type TidySummary } from "@pistachio/shell-contracts/tidy";
 import type { BrowserMediaInfo, MediaControl, ReadAloudStatus } from "@pistachio/shell-contracts/media";
@@ -174,6 +174,8 @@ export type Overlay =
   /** An extension's approval sheet (components/extensions/ApprovalSheet.tsx; lib/extensions/use-extensions.ts): never under a page or a panel. */
   | "extension-sheet"
   | "tab-switcher"
+  /** Every key the window answers, while ⌥ is held (components/ShortcutSheet.tsx; @pistachio/shell-contracts/shortcut-sheet). */
+  | "shortcut-sheet"
   | "liveView"
   | "context-menu"
   | "image-preview"
@@ -754,10 +756,34 @@ function waitFor<T>(read: () => T | null, timeoutMs = 2_000): Promise<T | null> 
   });
 }
 
+/**
+ * Whether a tab may be closed: yes — unless the agent is using it and the person, asked (Settings → General, "Confirm
+ * before closing a tab with a live run"), says no. Asked of a tab's own close, and of a pin's page closed with its pin
+ * (SidebarCommand `closePin`).
+ */
+function mayCloseTab(state: AppState, tabId: string): boolean {
+  const run = state.snapshot?.run ?? null;
+  const live = run !== null && !isTerminalStatus(run.status);
+  const ownsRun = run !== null && (tabId === run.humanTabId || tabId === run.agentTabId);
+  if (!live || !ownsRun || !state.settings.general.confirmCloseWithRun) return true;
+  return window.confirm("The agent is using this tab. Closing it will end the browser task. Close anyway?");
+}
+
+/**
+ * What went wrong, in the words of whoever said so. A failure of main's reaches the shell as "Error invoking remote
+ * method '<channel>': Error: <what main said>": the first part is Electron's name for the plumbing and nobody's to
+ * read. Until 2026-12-10 the three below showed it whole — on the sign-in screen, "Error invoking remote method
+ * 'pistachio:account-sign-in': Error: control plane unreachable at …".
+ */
+export function failureWords(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+}
+
 function safeAction(operation: () => Promise<void>, set: (value: Partial<AppState>) => void): Promise<void> {
   set({ error: null });
   return operation().catch((error: unknown) => {
-    set({ error: error instanceof Error ? error.message : String(error) });
+    set({ error: failureWords(error) });
   });
 }
 
@@ -767,7 +793,7 @@ async function attempt(operation: () => Promise<unknown>): Promise<string | null
     await operation();
     return null;
   } catch (error: unknown) {
-    return error instanceof Error ? error.message : String(error);
+    return failureWords(error);
   }
 }
 
@@ -776,7 +802,7 @@ async function attemptValue<T>(operation: () => Promise<T>): Promise<Attempt<T>>
   try {
     return { ok: true, value: await operation() };
   } catch (error: unknown) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: failureWords(error) };
   }
 }
 
@@ -1388,7 +1414,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       return await shellApi().forkSpace(request);
     } catch (error: unknown) {
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: failureWords(error) });
       return null;
     }
   },
@@ -1431,7 +1457,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!shown) set({ error: "There is no article to read on this page." });
       return shown;
     } catch (error: unknown) {
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: failureWords(error) });
       return false;
     }
   },
@@ -1608,7 +1634,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await nativeApi()?.setOverlay(true);
       if (request === overlayReportRequest && get().overlayActive) set({ overlayReady: true });
     } catch (error: unknown) {
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: failureWords(error) });
     }
   },
   async openTabSwitcher(modifier, step, limit) {
@@ -1651,7 +1677,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (error: unknown) {
       const session = get().tabSwitcher;
       if (session?.serial !== serial || session.finishing) return;
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: failureWords(error) });
       void get().finishTabSwitcher(false);
     }
   },
@@ -1691,7 +1717,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await landing;
     } catch (error: unknown) {
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: failureWords(error) });
     }
     // The next gesture may have opened meanwhile; it is not this one's to close.
     if (get().tabSwitcher?.serial !== session.serial) return;
@@ -1718,7 +1744,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       return (await nativeApi()?.prepareGlanceClose()) ?? null;
     } catch (error: unknown) {
-      set({ error: error instanceof Error ? error.message : String(error) });
+      set({ error: failureWords(error) });
       return null;
     }
   },
@@ -1749,14 +1775,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     return safeAction(() => (options === undefined ? shellApi().createTab(url) : shellApi().createTab(url, options)), set);
   },
   closeTab: (tabId) => {
-    const state = get();
-    const run = state.snapshot?.run ?? null;
-    const live = run !== null && !isTerminalStatus(run.status);
-    const ownsRun = run !== null && (tabId === run.humanTabId || tabId === run.agentTabId);
-    if (live && ownsRun && state.settings.general.confirmCloseWithRun) {
-      const ok = window.confirm("The agent is using this tab. Closing it will end the browser task. Close anyway?");
-      if (!ok) return Promise.resolve();
-    }
+    if (!mayCloseTab(get(), tabId)) return Promise.resolve();
     return safeAction(() => shellApi().closeTab(tabId), set);
   },
   selectTab: (tabId) => {
@@ -1808,6 +1827,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   sidebarCommand: (command) => {
     // A favorite or pin opened is a tab asked for, as selectTab's is.
     if (command.type === "open") get().closePage();
+    // A pin closed with its page (its row's ×) closes a tab: closeTab's question first, when the agent is using it.
+    if (command.type === "closePin") {
+      const state = get();
+      const page = entryPageOf(state.snapshot?.tabs ?? [], command.pinId);
+      if (page !== null && !mayCloseTab(state, page.tab.id)) return Promise.resolve();
+    }
     return safeAction(() => shellApi().sidebarCommand(command), set);
   },
   tabGroupCommand: async (command) => {
@@ -1979,7 +2004,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return null;
     } catch (error: unknown) {
       get().noteRefusal("openLiveView", error);
-      return error instanceof Error ? error.message : String(error);
+      return failureWords(error);
     }
   },
   closeLiveView: () => {

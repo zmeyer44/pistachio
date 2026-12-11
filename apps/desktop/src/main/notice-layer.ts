@@ -158,8 +158,7 @@ export class NoticeLayer {
   }
 
   #send(): void {
-    const contents = this.#view.webContents;
-    if (!contents.isDestroyed()) contents.send(IPC.noticesChanged, this.state());
+    this.#view.send(IPC.noticesChanged, this.state());
   }
 
   #place(): void {
@@ -185,7 +184,7 @@ export class NoticeLayer {
   #hide(): void {
     this.#hideTimer = null;
     if (this.#items.length > 0) return;
-    const focused = !this.#view.webContents.isDestroyed() && this.#view.webContents.isFocused();
+    const focused = this.#view.isFocused();
     this.#view.setShown(false);
     this.#slot = null;
     this.#footprint = null;

@@ -312,7 +312,7 @@ export class DemoShellHost {
   #flushScheduled = false;
 
   constructor(seed: DemoSeed = DEFAULT_SEED) {
-    /** The shelf's view of the tabs — the nine members the controller needs. */
+    /** The shelf's view of the tabs — the members the controller needs. */
     const browser: SidebarTabHost = {
       activeSpaceId: () => SPACE_ID,
       tabs: () => this.#orderedTabs(),
@@ -326,6 +326,7 @@ export class DemoShellHost {
       selectTab: (tabId) => this.selectTab(tabId),
       createTab: (url, options) => Promise.resolve(this.#createTab(url, options ?? {})),
       navigate: (tabId, url) => this.navigate(tabId, url),
+      closeTab: (tabId) => this.closeTab(tabId),
       anchorLeavesOnSplit: () => false,
     };
     this.#sidebar = new SidebarController({

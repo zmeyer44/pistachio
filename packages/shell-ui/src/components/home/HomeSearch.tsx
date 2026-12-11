@@ -8,6 +8,7 @@ import { useAppStore } from "../../store";
 import { Kbd } from "../ui/kbd";
 import { useIntentOrder } from "../../lib/use-address-intent";
 import { useFieldPreview } from "../../lib/use-field-preview";
+import { useAddressWarmup } from "../../lib/use-address-warmup";
 import { PaletteResultRow, primaryItemFor, usePaletteInventory, useShelfRows, useTypedEntries, type Entry } from "../address-palette";
 import type { HomeNavigation } from "./navigation";
 
@@ -97,6 +98,7 @@ export function HomeSearch({
   const entries = q.length > 0 ? typed : browse;
   const open = expanded && entries.length > 0;
   const preview = useFieldPreview({ inputRef, typed: query, entries, selected });
+  useAddressWarmup(tab?.id ?? null, expanded ? entries[selected] : undefined);
 
   useEffect(() => {
     setSelected(q.length > 0 ? 0 : -1);

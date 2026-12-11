@@ -54,3 +54,11 @@ export function shellApi(): ShellApi {
 export function nativeApi(): NativeSurfaceApi | null {
   return native;
 }
+
+/**
+ * A performance switch (main's perf-flags.ts): main's word for it on the
+ * desktop, else `fallback` (a stream surface has none).
+ */
+export function perfFlag(name: string, fallback: boolean): boolean {
+  return native?.perfFlag?.(name, fallback) ?? fallback;
+}

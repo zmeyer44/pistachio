@@ -20,6 +20,7 @@ import { setShellApi, type ShellApiBridge } from "../src/api";
 import { DeskEngine, WINDOW_INSETS, MINI_SIZE, SHELF_INSET, type DeskHost } from "../src/components/desk/desk-engine";
 import { DESK_GAP, type Rect } from "../src/lib/desk/geometry";
 import { DEFAULT_DESK_VARIANTS, type SavedDeskWindow } from "../src/lib/desk/store";
+import { setShellPerfForTests } from "../src/lib/perf";
 
 /**
  * Every page at its own size unless minimized, as these were written for (Page zoom's Fit: desk-page-zoom.test.ts).
@@ -183,6 +184,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setShellApi({} as unknown as ShellApiBridge);
+  setShellPerfForTests(null);
 });
 
 /** Three windows out (tab-0 in use, on top), their elements attached. */
@@ -797,7 +799,8 @@ describe("a window growing into a larger box", () => {
     desk.destroy();
   });
 
-  it("shrinking back from filling the desk, stays its live page, laid out at every size it passes through", async () => {
+  it("shrinking back from filling the desk with the resize hold off, stays its live page, laid out at every size it passes through", async () => {
+    setShellPerfForTests({ "desk-resize-hold-shrink": false });
     vi.stubGlobal("Image", class {
       src = "";
       decode(): Promise<void> {
@@ -834,7 +837,8 @@ describe("a window growing into a larger box", () => {
     desk.destroy();
   });
 
-  it("shrinking back from filling the desk, is not laid out ahead: nothing is zoomed", () => {
+  it("shrinking back from filling the desk with the resize hold off, is not laid out ahead: nothing is zoomed", () => {
+    setShellPerfForTests({ "desk-resize-hold-shrink": false });
     const { desk, desks } = open();
     desk.toggleMaximize("tab-0");
     settle();
@@ -842,6 +846,49 @@ describe("a window growing into a larger box", () => {
     run(2);
     expect(desks.at(-1)?.zoomed).toEqual([]);
     settle();
+    desk.destroy();
+  });
+
+  it("shrinking back from filling the desk, stays its live page, held at the filled desk's layout while its view shrinks around it, and laid out once where it lands (desk-resize-hold)", async () => {
+    setShellPerfForTests({ "desk-resize-hold": true, "desk-resize-hold-shrink": true, "desk-resize-hold-stage": true });
+    vi.stubGlobal("Image", class {
+      src = "";
+      decode(): Promise<void> {
+        return Promise.resolve();
+      }
+    });
+    const { desk, desks, layouts, rect, view } = open({}, { stills: true });
+    desk.toggleMaximize("tab-0");
+    for (let frame = 0; frame < 200 && frames.length > 0; frame += 1) {
+      await Promise.resolve();
+      await new Promise((done) => setImmediate(done));
+      run(1);
+    }
+    expectRect(rect("tab-0"), filled, 0.01);
+    desk.toggleMaximize("tab-0");
+    const widths = new Set<number>();
+    let shrinking = 0;
+    for (let frame = 0; frame < 200 && frames.length > 0; frame += 1) {
+      await Promise.resolve();
+      await new Promise((done) => setImmediate(done));
+      run(1);
+      expect(view("tab-0").drawn).toBe(false);
+      const shown = layouts.at(-1)!.views.find((entry) => entry.tabId === "tab-0")!.bounds;
+      const now = rect("tab-0");
+      expect(Math.abs(shown.width - (now.w - insets.left - insets.right))).toBeLessThanOrEqual(1);
+      widths.add(shown.width);
+      // On its way, its page is laid out at the filled desk, its view cutting it.
+      if (Math.abs(now.w - filled.w) > 2 && frames.length > 0) {
+        shrinking += 1;
+        expect(desks.at(-1)?.zoomed).toEqual([{ tabId: "tab-0", ...pageOf(filled), zoom: 1 }]);
+      }
+    }
+    expect(shrinking).toBeGreaterThan(5);
+    expect(widths.size).toBeGreaterThan(5);
+    // Landed: laid out at its own size, nothing held.
+    expect(desks.at(-1)?.zoomed).toEqual([]);
+    await new Promise((done) => setImmediate(done));
+    run(3);
     desk.destroy();
   });
 

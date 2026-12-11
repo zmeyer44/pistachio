@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DESK_BAR_VIEW_FRAME, DESK_PIP_OUTSET, deskMaskKey, deskPipSlot, holdsDeskModifier, inDeskBox, isDeskBarViewPlace, isDeskCycleKey, isDeskGrab, isDeskMask, isDeskNotchFrame, isDeskNotchInput, isDeskPageInput, isDeskPipInput, isDeskState, isDockCloseKey, MAX_DESK_WINDOWS } from "../src/desk.js";
+import { DESK_BAR_VIEW_FRAME, DESK_PIP_OUTSET, deskMaskKey, deskPipSlot, holdsDeskGrab, holdsDeskModifier, inDeskBox, isDeskBarViewPlace, isDeskCycleKey, isDeskGrab, isDeskMask, isDeskNotchFrame, isDeskNotchInput, isDeskPageInput, isDeskPipInput, isDeskState, isDockCloseKey, MAX_DESK_WINDOWS } from "../src/desk.js";
 import { isDragCursor, isDragSample } from "../src/chrome.js";
 
 describe("the desk's contract", () => {
@@ -31,6 +31,11 @@ describe("the desk's contract", () => {
     expect(isDeskNotchFrame({ ...frame, swell: { radius: 21, sink: 17 } })).toBe(false);
     expect(isDeskNotchFrame({ ...frame, swelling: { from: 0, to: 1, at: Number.NaN, ms: 350 } })).toBe(false);
     expect(isDeskNotchFrame({ ...frame, acting: undefined })).toBe(false);
+    // Tucked into the corner (⌥Space): a way on the clock as the swell's, or none (out, as before it existed).
+    expect(isDeskNotchFrame({ ...frame, tuck: { from: 0, to: 1, at: 1_760_000_000_000, ms: 340 } })).toBe(true);
+    expect(isDeskNotchFrame({ ...frame, tuck: { from: 0, to: 1, at: Number.NaN, ms: 340 } })).toBe(false);
+    expect(isDeskNotchFrame({ ...frame, tuck: { from: 0, to: 1, at: 0, ms: -1 } })).toBe(false);
+    expect(isDeskNotchFrame({ ...frame, tuck: null })).toBe(false);
   });
 
   it("takes the nub drawn out along the foot with the extensions' pills in it, within bounds", () => {
@@ -180,9 +185,12 @@ describe("the desk's contract", () => {
   });
 
   it("accepts a desk state and refuses anything else", () => {
-    expect(isDeskState({ tabIds: ["a", "b"], grab: "shift" })).toBe(true);
+    expect(isDeskState({ tabIds: ["a", "b"], grab: "shift-alt" })).toBe(true);
+    expect(isDeskState({ tabIds: ["a", "b"], grab: "alt" })).toBe(true);
     expect(isDeskState({ tabIds: [], grab: null })).toBe(true);
     expect(isDeskState({ tabIds: ["a"], grab: "ctrl" })).toBe(false);
+    // (Shift alone was a grab key, and the default, until 2026-11-24.)
+    expect(isDeskState({ tabIds: ["a"], grab: "shift" })).toBe(false);
     expect(isDeskState({ tabIds: [1], grab: null })).toBe(false);
     expect(isDeskState({ tabIds: Array.from({ length: MAX_DESK_WINDOWS + 1 }, (_, i) => `t${i}`), grab: null })).toBe(false);
     expect(isDeskState(null)).toBe(false);
@@ -275,14 +283,33 @@ describe("the desk's contract", () => {
     expect(isDeskPageInput(null)).toBe(false);
   });
 
+  it("takes Shift and Option together for the grab key, and neither alone", () => {
+    const keys = (held: Partial<{ shift: boolean; alt: boolean; meta: boolean }>) => ({ shift: false, alt: false, meta: false, ...held });
+    expect(holdsDeskGrab(keys({ shift: true, alt: true }), "shift-alt")).toBe(true);
+    expect(holdsDeskGrab(keys({ shift: true }), "shift-alt")).toBe(false);
+    expect(holdsDeskGrab(keys({ alt: true }), "shift-alt")).toBe(false);
+    expect(holdsDeskGrab(keys({ shift: true, meta: true }), "shift-alt")).toBe(false);
+    // (Whatever else is held with it.)
+    expect(holdsDeskGrab(keys({ shift: true, alt: true, meta: true }), "shift-alt")).toBe(true);
+    // The keys that grab alone, and none at all.
+    expect(holdsDeskGrab(keys({ alt: true }), "alt")).toBe(true);
+    expect(holdsDeskGrab(keys({ shift: true }), "alt")).toBe(false);
+    expect(holdsDeskGrab(keys({ meta: true }), "meta")).toBe(true);
+    expect(holdsDeskGrab(keys({ shift: true, alt: true }), "meta")).toBe(false);
+    expect(holdsDeskGrab(keys({ shift: true, alt: true, meta: true }), null)).toBe(false);
+  });
+
   it("reads the grab key from an input event's modifiers, whatever Electron calls ⌘", () => {
-    expect(holdsDeskModifier(["shift", "leftbuttondown"], "shift")).toBe(true);
-    expect(holdsDeskModifier(["leftbuttondown"], "shift")).toBe(false);
+    expect(holdsDeskModifier(["shift", "alt", "leftbuttondown"], "shift-alt")).toBe(true);
+    expect(holdsDeskModifier(["Shift", "Alt"], "shift-alt")).toBe(true);
+    expect(holdsDeskModifier(["shift", "leftbuttondown"], "shift-alt")).toBe(false);
+    expect(holdsDeskModifier(["alt", "leftbuttondown"], "shift-alt")).toBe(false);
+    expect(holdsDeskModifier(["leftbuttondown"], "shift-alt")).toBe(false);
     expect(holdsDeskModifier(["cmd"], "meta")).toBe(true);
     expect(holdsDeskModifier(["command"], "meta")).toBe(true);
     expect(holdsDeskModifier(["alt"], "alt")).toBe(true);
-    expect(holdsDeskModifier(["shift"], null)).toBe(false);
-    expect(holdsDeskModifier(undefined, "shift")).toBe(false);
+    expect(holdsDeskModifier(["shift", "alt"], null)).toBe(false);
+    expect(holdsDeskModifier(undefined, "shift-alt")).toBe(false);
   });
 
   it("takes a drag sample's Shift reading (the desk's snap key) only as a boolean, and its absence", () => {

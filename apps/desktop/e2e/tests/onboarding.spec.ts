@@ -1,10 +1,13 @@
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication } from "@playwright/test";
+import type { WebContentsView } from "electron";
 import { IPC } from "@pistachio/shell-contracts/ipc";
 import { shellPage } from "./windows";
 import { captureEnabled, launchApp } from "./app";
-import { captureShell as captureWindow, captureView } from "./pages-harness";
+import { captureShell as captureWindow, captureView, openAlone } from "./pages-harness";
 
 /**
  * Quit, and if Electron's shutdown stalls (it occasionally does while a
@@ -384,6 +387,19 @@ async function installAccountFixture(app: ElectronApplication): Promise<void> {
 }
 
 /**
+ * Whether the desk's nub is on screen as main's own views (the "notch" chrome views, by their hash): over a live page
+ * the nub is drawn there, above everything the shell draws — the wizard included.
+ */
+function nubOnScreen(app: ElectronApplication): Promise<boolean> {
+  return app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    return (window?.contentView.children ?? []).some(
+      (child) => "webContents" in child && /#notch(-fan|-buttons)?$/.test((child as WebContentsView).webContents.getURL()) && child.getVisible(),
+    );
+  });
+}
+
+/**
  * An account is required (docs/onboarding.md, "The account"): a first run
  * opens on the account step, which cannot be skipped, makes the account and
  * holds the recovery code it is shown once until the person says they have
@@ -396,6 +412,13 @@ test("an account is required: the wizard asks for it first, and signing out clos
     env: { PISTACHIO_ONBOARDING: "1", PISTACHIO_E2E_ACCOUNT: "required" },
     name: "onboarding-account",
   });
+  // A page of the test's own, to stand under the desk's corner once the browser is open.
+  const site = createServer((_request, response) => {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end("<!doctype html><title>Under the nub</title><body>A page.</body>");
+  });
+  await new Promise<void>((listening) => site.listen(0, "127.0.0.1", listening));
+  const pageUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
   try {
     await installAccountFixture(app);
     const shell = await shellPage(app);
@@ -454,6 +477,10 @@ test("an account is required: the wizard asks for it first, and signing out clos
     await expect(wizard).toHaveCount(0, { timeout: 15_000 });
     await expect(shell.getByTestId("sidebar-menu-button")).toBeVisible();
 
+    // A live page in the browser: the desk's nub stands over its corner, a view of main's own.
+    await openAlone(shell, pageUrl);
+    await expect.poll(() => nubOnScreen(app), { timeout: 15_000 }).toBe(true);
+
     // Signing out is leaving the browser: Settings says so, and the sign-in
     // screen comes up in its place.
     await shell.keyboard.press("Meta+,");
@@ -478,6 +505,9 @@ test("an account is required: the wizard asks for it first, and signing out clos
     await expect(settings).toHaveCount(0);
     // The chrome is raised above the tab views while it is up, as for the walkthrough.
     await expect(shell.getByTestId("onboarding-ready")).toHaveAttribute("data-ready", "");
+    // And nothing of the browser's stands over it: the nub's views lie over all the shell draws, and until 2026-12-09
+    // the nub stayed in its corner of the sign-in screen and of the walkthrough.
+    await expect.poll(() => nubOnScreen(app)).toBe(false);
     await captureShell(app, "10-sign-in.png");
 
     // Someone coming back signs in; a wrong password is said where it was typed and changes nothing.
@@ -492,11 +522,13 @@ test("an account is required: the wizard asks for it first, and signing out clos
     await primary.click();
 
     // Joining an account that exists mints no code, so there is nothing to
-    // hold the screen for: the browser is back as it was left.
+    // hold the screen for: the browser is back as it was left — its nub with it.
     await expect(wizard).toHaveCount(0, { timeout: 15_000 });
     await expect(shell.getByTestId("sidebar-menu-button")).toBeVisible();
+    await expect.poll(() => nubOnScreen(app), { timeout: 15_000 }).toBe(true);
   } finally {
     await closeApp(app);
+    await new Promise<void>((closed) => site.close(() => closed()));
   }
 });
 
@@ -542,6 +574,8 @@ test("a Mac that finished setup and holds no account opens on the sign-in screen
     await shell.getByTestId("onboarding-account-password").fill("correct horse battery");
     await shell.getByTestId("onboarding-primary").click();
     await expect(shell.getByTestId("onboarding-account").getByRole("alert")).toContainText(/unreachable/i);
+    // In main's words, not the plumbing's: until 2026-12-10 it began "Error invoking remote method 'pistachio:account-sign-in': Error:".
+    await expect(shell.getByTestId("onboarding-account").getByRole("alert")).not.toContainText("remote method");
     await expect(wizard).toHaveAttribute("data-sign-in", "");
     await expect(shell.getByTestId("onboarding-primary")).toHaveText("Sign in");
   } finally {

@@ -490,6 +490,29 @@ test("Shields block, hide, clean, and protect — and stand down for a site", { 
     const saved = async () => (JSON.parse(await readFile(join(userData, "settings.json"), "utf8")) as { shields: { level: string; fingerprinting: string; webRtc: string } }).shields;
     await expect.poll(async () => (await saved()).webRtc).toBe("default");
     expect(await saved()).toMatchObject({ level: "custom", fingerprinting: "strict" });
+
+    // A setting changed under an open page: a frame the page makes from here on is answered as main answers now, not
+    // as the page was when it loaded (the page hands its own answer down to such frames only while it still holds).
+    const lateFrameGpc = `new Promise((resolve) => {
+      const key = String(Math.random());
+      const heard = (event) => {
+        if (!event.data || event.data.kind !== "fp-late" || event.data.key !== key) return;
+        removeEventListener("message", heard);
+        resolve(event.data.gpc);
+      };
+      addEventListener("message", heard);
+      const frame = document.createElement("iframe");
+      frame.src = URL.createObjectURL(new Blob(["<script>parent.postMessage({ kind: 'fp-late', key: '" + key + "', gpc: navigator.globalPrivacyControl === true }, '*');</" + "script>"], { type: "text/html" }));
+      document.body.append(frame);
+    })`;
+    expect(await tabEval<boolean>(app, "window.__gpc")).toBe(true);
+    expect(await tabEval<boolean>(app, lateFrameGpc)).toBe(true);
+    const gpc = settings.getByRole("switch", { name: "Global Privacy Control" });
+    await gpc.scrollIntoViewIfNeeded();
+    await expect(gpc).toBeChecked();
+    await gpc.click();
+    await expect(gpc).not.toBeChecked();
+    await expect.poll(() => tabEval<boolean>(app, lateFrameGpc)).toBe(false);
   } finally {
     await app.close();
     fixture.server.close();

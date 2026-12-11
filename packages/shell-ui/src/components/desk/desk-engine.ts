@@ -93,8 +93,10 @@ import {
   type DeskState,
   type DeskZoomedPage,
 } from "@pistachio/shell-contracts/desk";
+import { followRound, type ViewFollow } from "@pistachio/shell-contracts/ipc";
 import { nativeApi } from "../../api";
 import { startPaneDrag } from "../../lib/pane-drag";
+import { shellPerf } from "../../lib/perf";
 import {
   carrySize,
   cellZone,
@@ -359,6 +361,21 @@ const COVERED_REFRESH_MS = 3_000;
 const THUMB_REFRESH_MS = 8_000;
 const THUMB_WIDTH = 360;
 const LIVE_OVERSHOOT = 6;
+/**
+ * A page held at one layout while its window is resized (Win.hold) is laid out again only as its window grows past
+ * it, and then this much larger than the window is (px, each way it grew), so the next stretch of growth is cut by the
+ * view too: a drag outward lays the page out every this many px, never every frame.
+ */
+const HOLD_GROW_STEP = 160;
+/** A window growing toward the edge of the layout its page is held at is laid out again this far (px) before it gets there: the page has its frame ready by then. */
+const HOLD_GROW_LEAD = 48;
+/**
+ * The desk itself resized (the sidebar changing mode, the window resized): its pages are held until it has held still
+ * this long — three frames. (At 120ms the page took its final size 175ms after a sidebar slide's did, measured.)
+ */
+const STAGE_HOLD_MS = 48;
+/** With `desk-resize-reflow`: a held page is laid out again at its window's size at most this often while the change goes on. */
+const HOLD_REFLOW_MS = 200;
 /** Snap mode: how far past a line between two cells the pointer must go before the other tile is aimed at. */
 const SNAP_HYSTERESIS = 16;
 
@@ -709,6 +726,12 @@ export interface DeskHost {
   variants(): DeskVariants;
   /** How the desk's windows go, and the chosen space's come, when the desk passes to another space (Settings → General). */
   spaceSwitch(): { exit: SpaceSwitchExit; arrival: SpaceArrival };
+  /**
+   * The chosen tab's or space's windows come in live, at rest, the moment the desk passes or a tab of tabs is chosen
+   * (perf switch `switch-live-arrival`): their pages are on screen in the first layout main hears, while the windows
+   * going still go as Switching spaces says, under them. Absent or false, they come as Arriving windows says.
+   */
+  liveArrival?(): boolean;
   /** A native page can be on screen for this tab right now: awake, not shell-drawn. */
   hasLivePage(tabId: string): boolean;
   /** Make this tab the active one (it wakes if it sleeps). Called for every window raised; a document's is the host's to ignore. */
@@ -857,6 +880,16 @@ interface Win {
   growTo: { from: Rect; to: Rect; since: number } | null;
   /** Settling into a smaller box (#shrinking): the box, read as it sets out and kept until it gets there. It shrinks live. */
   shrinkTo: Rect | null;
+  /**
+   * Its page held at one layout while the window changes size (the perf switch `desk-resize-hold`): `box` is the
+   * window box the page is laid out for and `zoom` the zoom it is drawn at, both as they were when the change began
+   * (DeskZoomedPage). The view follows the window and cuts the page; nothing is laid out again until the change ends
+   * (`reason`: the edge or gutter let go, the window landed in its smaller box, the desk held still), and then once,
+   * at the window's own size. Growing past it, it is laid out again a step larger (HOLD_GROW_STEP), never per frame.
+   */
+  hold: { box: Rect; zoom: number; reason: "gesture" | "shrink" | "stage"; since: number; seen: { w: number; h: number } } | null;
+  /** The window box its page was last laid out for, as main was told it (#reportDesk), and the zoom it is drawn at: where a hold starts from. */
+  laid: { box: Rect; zoom: number } | null;
   /** Growing back from a mask to its whole page (unmask): see Unmasking. */
   unmasking: Unmasking | null;
   /** Its element carries the `--reveal-*` properties (#write). */
@@ -1059,6 +1092,28 @@ export class DeskEngine {
   readonly #momentListeners = new Set<(moment: DeskLayoutMoment) => void>();
   /** Null until the first layout goes out: an empty one (every window drawn) must still clear the panes main had up. */
   #sentLayout: string | null = null;
+  /**
+   * Pages held at one layout while their windows are resized (Win.hold), each way of being resized its own switch, read
+   * once: an edge or gutter dragged; a window settling into a smaller box (Restore after Fill, the chat's room, an
+   * arrangement); the desk itself resized (the sidebar changing mode, the window resized).
+   */
+  readonly #holdFor = {
+    gesture: shellPerf("desk-resize-hold", false),
+    shrink: shellPerf("desk-resize-hold-shrink", false),
+    stage: shellPerf("desk-resize-hold-stage", false),
+  };
+  /** And laid out again now and then while the change goes on (HOLD_REFLOW_MS), so a long drag still reflows: the switch. */
+  readonly #holdReflow = shellPerf("desk-resize-reflow", false);
+  /**
+   * Main places a live window's page itself as the OS window changes size, before this engine's next layout reaches it
+   * (BrowserLayout.for / ViewFollow): the switch, read once. And the window's content size (innerWidth, innerHeight) the
+   * stage was last measured at — what the boxes in #report were laid out for.
+   */
+  readonly #followMain = shellPerf("resize-main-geometry", false);
+  #stageFor = { width: 0, height: 0 };
+  /** The desk's own resize holds its pages until then (performance.now()), and a frame comes then to let them go. */
+  #stageHeldUntil = 0;
+  #stageHoldTimer = 0;
   #sentDesk = "";
   readonly #captureQueue = new Set<string>();
   readonly #inflight = new Set<string>();
@@ -2167,6 +2222,7 @@ export class DeskEngine {
     const before = this.#usable();
     const resized = this.#stageBox.width > 0 && (box.width !== this.#stageBox.width || box.height !== this.#stageBox.height);
     this.#stageBox = { left: box.left, top: box.top, width: box.width, height: box.height };
+    this.#stageFor = { width: window.innerWidth, height: window.innerHeight };
     this.#corner = cornerRadiusOf(stage);
     this.#writeWell();
     this.#measureSide();
@@ -2223,6 +2279,8 @@ export class DeskEngine {
         // (Windows a gutter apart stay a gutter apart: a split stays one.)
         const was = win.target ?? win.rect;
         const wasRestore = win.restore;
+        // Its page laid out as it was until the desk holds still (Win.hold): a sidebar's slide, a window being resized.
+        this.#holdPage(win, "stage");
         win.rect = clampRect(rescaleRect(win.rect, before, after), reach);
         if (win.target !== null) win.target = clampRect(rescaleRect(win.target, before, after), reach);
         if (win.restore !== null) win.restore = clampRect(rescaleRect(win.restore, before, after), reach);
@@ -2232,6 +2290,11 @@ export class DeskEngine {
         if (kept !== undefined && kept.restore !== null && wasRestore !== null && win.restore !== null && sameRect(wasRestore, kept.restore.set)) kept.restore.set = win.restore;
       }
       this.#layShelf();
+      if (this.#holdFor.stage) {
+        this.#stageHeldUntil = performance.now() + STAGE_HOLD_MS;
+        window.clearTimeout(this.#stageHoldTimer);
+        this.#stageHoldTimer = window.setTimeout(() => this.#kick(), STAGE_HOLD_MS + 4);
+      }
     }
     this.#render();
   }
@@ -2403,6 +2466,7 @@ export class DeskEngine {
     this.#pendingSpread = null;
     const now = performance.now();
     const { exit, arrival } = this.#host.spaceSwitch();
+    const live = this.#host.liveArrival?.() === true;
     for (const tabId of this.#order) {
       const win = this.#wins.get(tabId)!;
       if (win.flight === "away" || this.#departing.has(tabId)) continue;
@@ -2411,7 +2475,7 @@ export class DeskEngine {
     }
     // (The windows of a switch before this one still waiting to come in are on their way out now.)
     this.#awaitingCue = null;
-    const entrance = isPosedExit(exit) && arrival === "matched" ? entranceMotion(exit, reducedMotion()) : null;
+    const entrance = !live && isPosedExit(exit) && arrival === "matched" ? entranceMotion(exit, reducedMotion()) : null;
     if (this.#pendingFocus !== null && this.#departing.has(this.#pendingFocus)) this.#pendingFocus = null;
     // The shelf is the next group's: this one's parked windows wait where they are to fly home.
     this.#parked = [];
@@ -2437,12 +2501,13 @@ export class DeskEngine {
         if (window.mini?.parked === true) this.#parked.push(window.tabId);
         return;
       }
-      const win = entrance === null ? this.#flyingIn(window.tabId, window.rect, from) : this.#comingIn(window.tabId, window.rect, entrance);
+      // (Live: at its place from the first frame, its page shown at once — no still to come in as.)
+      const win = live ? this.#newWin(window.tabId, window.rect) : entrance === null ? this.#flyingIn(window.tabId, window.rect, from) : this.#comingIn(window.tabId, window.rect, entrance);
       win.mask = window.mask;
       win.mini = window.mini;
       this.#keepOwn(win, window, reserve);
       if (window.mini?.parked === true) this.#parked.push(window.tabId);
-      if (entrance === null) win.delay = this.#beat(index, windows.length, 0.03, 0.035);
+      if (entrance === null && !live) win.delay = this.#beat(index, windows.length, 0.03, 0.035);
       this.#wins.set(window.tabId, win);
       this.#order.push(window.tabId);
       coming.push(win);
@@ -2841,6 +2906,24 @@ export class DeskEngine {
     this.#dirtyView = true;
   }
 
+  /**
+   * A window going that a window come in live and at rest lies wholly over (switch-live-arrival: a page filling the
+   * desk over the page it replaces, or the home page drawn over it): nothing of it is seen, so it does not wait for a
+   * still to go as — its page comes down in the very layout that shows the one arriving.
+   */
+  #coveredByArrival(win: Win): boolean {
+    if (this.#host.liveArrival?.() !== true) return false;
+    const at = this.#order.indexOf(win.tabId);
+    return this.#order.some((id, index) => {
+      if (index <= at || this.#departing.has(id)) return false;
+      const over = this.#wins.get(id);
+      if (over === undefined || over.flight !== null || over.posed !== null || over.mini !== null || over.mask !== null) return false;
+      const a = over.rect;
+      const b = win.rect;
+      return a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.x + a.w >= b.x + b.w - 0.5 && a.y + a.h >= b.y + b.h - 0.5;
+    });
+  }
+
   /** A window of the space the desk passes to, coming in at its place ("matched"): drawn, posed as its entrance sets out, until its cue. */
   #comingIn(tabId: string, rect: Rect, motion: SwitchMotion): Win {
     const win = this.#newWin(tabId, rect);
@@ -2930,6 +3013,7 @@ export class DeskEngine {
     if (this.#editing !== null && this.#editing !== tabId) this.#editing = null;
     const now = performance.now();
     const { exit, arrival } = this.#host.spaceSwitch();
+    const live = this.#host.liveArrival?.() === true;
     const posed = isPosedExit(exit) && options.landed === undefined;
     for (const id of [...this.#order]) {
       if (id === tabId || !this.isStaying(id)) continue;
@@ -2951,9 +3035,15 @@ export class DeskEngine {
       this.#order = [...this.#order.filter((id) => id !== tabId), tabId];
     } else {
       this.#makeRoom();
-      const entrance = options.landed === undefined && isPosedExit(exit) && arrival === "matched" ? entranceMotion(exit, reducedMotion()) : null;
+      const entrance = !live && options.landed === undefined && isPosedExit(exit) && arrival === "matched" ? entranceMotion(exit, reducedMotion()) : null;
       const win =
-        options.landed !== undefined ? this.#newWin(tabId, options.landed) : entrance === null ? this.#flyingIn(tabId, { ...usable }) : this.#comingIn(tabId, { ...usable }, entrance);
+        options.landed !== undefined
+          ? this.#newWin(tabId, options.landed)
+          : live
+            ? this.#newWin(tabId, { ...usable })
+            : entrance === null
+              ? this.#flyingIn(tabId, { ...usable })
+              : this.#comingIn(tabId, { ...usable }, entrance);
       this.#wins.set(tabId, win);
       this.#order.push(tabId);
       if (entrance !== null) this.#awaitEntrance([win], tabId, entrance, now);
@@ -4253,6 +4343,8 @@ export class DeskEngine {
       held.tween = null;
       held.vel = { ...ZERO_RECT };
       held.restore = null;
+      // Each page laid out as it is now until the edge is let go (Win.hold): the views follow the edge, cutting them.
+      this.#holdPage(held, "gesture");
     }
     this.#gesture = {
       kind: "resize",
@@ -4889,6 +4981,8 @@ export class DeskEngine {
     // Let go with its drawer out, the pointer most likely still on it: it stays out until the shell hears where the pointer is.
     if (win.drawer.target === 1) win.drawer.wantedAt = performance.now() + DRAWER_DROP_GRACE_MS;
     if (gesture.kind === "resize") {
+      // Let go: each page laid out once, at its window's size (Win.hold).
+      this.#releaseHolds("gesture");
       this.#save();
       this.#emit();
       this.#render();
@@ -4990,6 +5084,9 @@ export class DeskEngine {
     if (gesture === null) return;
     this.#gesture = null;
     gesture.end?.();
+    // An edge in hand, taken away (a layout asked for, a window on its seam closed): the pages held for it are let go
+    // here as they are when the edge is let go — nothing else would, and each would keep the layout it had.
+    if (gesture.kind === "resize") this.#releaseHolds("gesture");
     this.#showGuides([]);
     this.#showZone(null, false);
     const win = this.#wins.get(gesture.tabId);
@@ -5427,6 +5524,7 @@ export class DeskEngine {
       }
       this.#latchGrowth(win, now);
       this.#latchShrink(win);
+      this.#followHold(win, now);
       // (A parked window under main's shelf view wants its still: that view shows it.)
       const wants = !uncovered.has(win.tabId) || this.#wantsStillForMotion(win) || (shelfOver && lowered.has(win.tabId));
       if (wants) {
@@ -5473,7 +5571,7 @@ export class DeskEngine {
     const dismissals = new Map<string, { groupId: string; exit: PosedExit; tabIds: string[]; ready: boolean }>();
     for (const [tabId, departing] of [...this.#departing]) {
       const win = this.#wins.get(tabId);
-      const ready = win === undefined || win.drawn || now - departing.since >= SWITCH_STILL_WAIT_MS;
+      const ready = win === undefined || win.drawn || now - departing.since >= SWITCH_STILL_WAIT_MS || this.#coveredByArrival(win);
       if (isPosedExit(departing.exit)) {
         const key = `${departing.groupId}\u0000${departing.exit}`;
         const group = dismissals.get(key) ?? { groupId: departing.groupId, exit: departing.exit, tabIds: [], ready: true };
@@ -5486,7 +5584,20 @@ export class DeskEngine {
       this.#departing.delete(tabId);
       if (win !== undefined) this.#departFor(win, departing);
     }
-    for (const group of dismissals.values()) if (group.ready) this.#dismiss(group.groupId, group.exit, group.tabIds, now);
+    for (const group of dismissals.values()) {
+      if (!group.ready) continue;
+      this.#dismiss(group.groupId, group.exit, group.tabIds, now);
+      // (Live arrival: dismissed, a window is drawn from now on — its page comes down in this render's layout, not the
+      // next frame's, under the page come in.)
+      if (this.#host.liveArrival?.() === true)
+        for (const tabId of group.tabIds) {
+          const win = this.#wins.get(tabId);
+          if (win !== undefined && !win.drawn) {
+            win.drawn = true;
+            this.#dirtyView = true;
+          }
+        }
+    }
     this.#checkCovers();
     this.#checkNotch();
     this.#checkShelf();
@@ -5852,6 +5963,67 @@ export class DeskEngine {
     return reducedMotion() ? REDUCED_SPRING : feel === "eased" ? EASED_SPRING : SPRING_PRESETS[feel];
   }
 
+  /**
+   * The page of a window about to change size held at the layout it has now (Win.hold), unless it is held already —
+   * or is one with its own way: a picture (masked), minimized, growing (growTo holds it at the box it grows to), a
+   * document, or asleep.
+   */
+  #holdPage(win: Win, reason: "gesture" | "shrink" | "stage"): void {
+    if (!this.#holdFor[reason] || win.hold !== null) return;
+    if (!isTabWindow(win.tabId) || win.mask !== null || win.unmasking !== null || win.mini !== null || win.miniMotion !== null || win.growTo !== null) return;
+    if (!this.#host.hasLivePage(win.tabId)) return;
+    // From the layout its page has now (it may have moved a frame since main was told), as large as the window if larger.
+    const laid = win.laid;
+    const box = laid === null ? { ...win.rect } : { ...win.rect, w: Math.max(win.rect.w, laid.box.w), h: Math.max(win.rect.h, laid.box.h) };
+    const same = laid !== null && Math.abs(box.w - laid.box.w) < 0.5 && Math.abs(box.h - laid.box.h) < 0.5;
+    win.hold = { box, zoom: same ? laid.zoom : pageZoom(box, this.#usable(), PAGE_ZOOM_STRENGTH[this.#host.variants().zoom]), reason, since: performance.now(), seen: { w: win.rect.w, h: win.rect.h } };
+  }
+
+  /** Every page held for this reason let go: laid out at its window's size now (Win.hold). */
+  #releaseHolds(reason: "gesture" | "shrink" | "stage"): void {
+    for (const win of this.#wins.values()) if (win.hold?.reason === reason) win.hold = null;
+  }
+
+  /**
+   * A held page each frame (Win.hold): let go once what held it is over, and laid out again, a step larger, when its
+   * window has grown past it — so the view never shows past the page, and a window growing lays it out every
+   * HOLD_GROW_STEP px rather than every frame.
+   */
+  #followHold(win: Win, now: number): void {
+    const hold = win.hold;
+    if (hold === null) return;
+    if (win.growTo !== null || win.mask !== null || win.unmasking !== null || win.mini !== null || win.miniMotion !== null || win.flight !== null) {
+      win.hold = null;
+      return;
+    }
+    if (hold.reason === "stage" && now >= this.#stageHeldUntil) {
+      if (win.shrinkTo === null || !this.#holdFor.shrink) {
+        win.hold = null;
+        return;
+      }
+      hold.reason = "shrink";
+    }
+    const { rect } = win;
+    // Growing toward the layout's edge, laid out again a little before it gets there (HOLD_GROW_LEAD).
+    const wider = rect.w > hold.seen.w + 0.5 && rect.w > hold.box.w - HOLD_GROW_LEAD;
+    const taller = rect.h > hold.seen.h + 0.5 && rect.h > hold.box.h - HOLD_GROW_LEAD;
+    hold.seen = { w: rect.w, h: rect.h };
+    // (Now and then, with the switch, at the window's own size while it goes on changing: a long drag still reflows.)
+    const reflow = this.#holdReflow && now - hold.since >= HOLD_REFLOW_MS && (Math.abs(rect.w - hold.box.w) > 8 || Math.abs(rect.h - hold.box.h) > 8);
+    if (!wider && !taller && !reflow) return;
+    const usable = this.#usable();
+    const box = {
+      x: rect.x,
+      y: rect.y,
+      // (Never capped at the desk: a window as tall as the desk, growing with it, would be laid out every frame.)
+      w: wider ? rect.w + HOLD_GROW_STEP : reflow ? rect.w : hold.box.w,
+      h: taller ? rect.h + HOLD_GROW_STEP : reflow ? rect.h : hold.box.h,
+    };
+    hold.box = box;
+    hold.zoom = pageZoom(box, usable, PAGE_ZOOM_STRENGTH[this.#host.variants().zoom]);
+    hold.since = now;
+  }
+
   #wantsStillForMotion(win: Win): boolean {
     // A window growing into a larger box (growTo), once it is let go, grows as its live page: its page is laid out at
     // that box already. (Landed, its page held there while it is drawn, it is a window at rest.)
@@ -5886,6 +6058,12 @@ export class DeskEngine {
     const target = win.target;
     if (win.shrinkTo !== null && target !== null && sameRect(win.shrinkTo, target, 0.5)) return;
     win.shrinkTo = target !== null && this.#shrinking(win) ? { ...target } : null;
+    // Shrinking, its page is held at the box it set out from, the view cutting it, and laid out once where it lands (Win.hold).
+    if (win.shrinkTo !== null) this.#holdPage(win, "shrink");
+    else if (win.hold?.reason === "shrink") {
+      if (this.#stageHeldUntil > performance.now()) win.hold.reason = "stage";
+      else win.hold = null;
+    }
   }
 
   /**
@@ -6153,34 +6331,95 @@ export class DeskEngine {
     const { left, top } = this.#stageBox;
     // The desk first: a masked page's view is placed only once main has its mask.
     this.#reportDesk(api);
-    const views: Array<{ tabId: string; bounds: { x: number; y: number; width: number; height: number } }> = [];
+    const views: Array<{ tabId: string; bounds: { x: number; y: number; width: number; height: number }; follow?: ViewFollow }> = [];
+    const now = performance.now();
+    // (With the switch, rounded as main rounds a box it carries with the window: ViewFollow.)
+    const round = this.#followMain ? followRound : Math.round;
     for (const tabId of this.#order) {
       const win = this.#wins.get(tabId)!;
       if (win.drawn) continue;
       const insets = this.#insets(win);
-      const y = Math.round(top + win.rect.y + this.#drawerShift(win) + insets.top);
+      const y = round(top + win.rect.y + this.#drawerShift(win) + insets.top);
       // Peeking from the desk's foot, its view is cut short at the desk's edge, and pushed down by its drawer, at its own
       // foot (or the desk's): main shows the top of its page.
       const shifted = this.#drawerShift(win) > 0;
-      const foot = Math.round(top + (shifted ? Math.min(this.#stageBox.height, win.rect.y + win.rect.h - insets.bottom) : this.#stageBox.height));
+      const foot = round(top + (shifted ? Math.min(this.#stageBox.height, win.rect.y + win.rect.h - insets.bottom) : this.#stageBox.height));
       // Growing, its view is never larger than the page it is laid out at (growTo): one dimension may be shrinking meanwhile.
       const grow = win.growTo?.to ?? null;
-      const width = Math.round(win.rect.w - insets.left - insets.right);
-      const height = Math.round(win.rect.h - insets.top - insets.bottom);
-      const grown = grow === null ? height : Math.round(grow.h - insets.top - insets.bottom);
+      const width = round(win.rect.w - insets.left - insets.right);
+      const height = round(win.rect.h - insets.top - insets.bottom);
+      const grown = grow === null ? height : round(grow.h - insets.top - insets.bottom);
       const bounds = {
-        x: Math.round(left + win.rect.x + insets.left),
+        x: round(left + win.rect.x + insets.left),
         y,
-        width: Math.max(1, grow === null ? width : Math.min(width, Math.round(grow.w - insets.left - insets.right))),
+        width: Math.max(1, grow === null ? width : Math.min(width, round(grow.w - insets.left - insets.right))),
         height: Math.max(1, Math.min(height, grown, foot - y)),
       };
-      views.push({ tabId, bounds });
+      const follow = this.#followMain ? this.#follow(win, now) : null;
+      views.push(follow === null ? { tabId, bounds } : { tabId, bounds, follow });
     }
-    const payload = views.map(({ tabId, bounds }) => `${tabId}:${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`).join(" ");
+    // (With the switch, the size laid out for is part of the word: a resize that moved no box still says what it is for.)
+    const at = this.#followMain ? this.#stageFor : null;
+    const payload =
+      views.map(({ tabId, bounds, follow }) => `${tabId}:${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}${follow === undefined ? "" : "~"}`).join(" ") +
+      (at === null ? "" : `@${at.width}x${at.height}`);
     if (payload !== this.#sentLayout) {
       this.#sentLayout = payload;
-      api.setLayout({ views, stacked: true });
+      api.setLayout(at === null ? { views, stacked: true } : { views, stacked: true, for: { ...at } });
     }
+  }
+
+  /**
+   * How a live window's page box follows the OS window's size until this engine's next layout (ViewFollow): the box
+   * #report gives it, unrounded, and how each edge moves per px the window's content grows — as measure() would carry
+   * it (rescaleRect over the desk's usable box: a window filling the desk grows px for px, one beside another keeps its
+   * share and the gutter between them). The desk's own insets from the window's edges (the sidebar, the gutters) are
+   * taken to hold, as they do while only the window's size changes. Null — main waits for the next layout, as it did
+   * before the switch — for every window that is not simply at rest: masked, minimized, zoomed (main would have to
+   * zoom it afresh), growing, held, moving, in hand, flying, closing, in the dock, posed, or pushed down by its drawer;
+   * and while the desk is not open.
+   */
+  #follow(win: Win, now: number): ViewFollow | null {
+    if (
+      this.#phase !== "open" ||
+      this.#gesture !== null ||
+      !isTabWindow(win.tabId) ||
+      win.mask !== null ||
+      win.mini !== null ||
+      win.miniMotion !== null ||
+      win.target !== null ||
+      win.tween !== null ||
+      win.coasting ||
+      win.flight !== null ||
+      win.growTo !== null ||
+      win.shrinkTo !== null ||
+      win.hold !== null ||
+      win.unmasking !== null ||
+      win.closing ||
+      win.dock !== null ||
+      win.pose !== null ||
+      win.posed !== null ||
+      this.#drawerShift(win) !== 0 ||
+      this.#zoomedPage(win, now) !== null
+    )
+      return null;
+    const { left, top } = this.#stageBox;
+    const usable = this.#usable();
+    const insets = this.#insets(win);
+    const sx = 1 / Math.max(1, usable.w + DESK_GAP);
+    const sy = 1 / Math.max(1, usable.h + DESK_GAP);
+    return {
+      x: left + win.rect.x + insets.left,
+      y: top + win.rect.y + insets.top,
+      width: win.rect.w - insets.left - insets.right,
+      height: win.rect.h - insets.top - insets.bottom,
+      kx: (win.rect.x - usable.x) * sx,
+      ky: (win.rect.y - usable.y) * sy,
+      kw: (win.rect.w + DESK_GAP) * sx,
+      kh: (win.rect.h + DESK_GAP) * sy,
+      // (Cut at the desk's foot as #report cuts it.)
+      foot: top + this.#stageBox.height,
+    };
   }
 
   /**
@@ -6218,8 +6457,11 @@ export class DeskEngine {
     const now = performance.now();
     const zoomed: DeskZoomedPage[] = [];
     for (const tabId of leavingLast(this.#order)) {
-      const page = this.#zoomedPage(this.#wins.get(tabId)!, now);
+      const win = this.#wins.get(tabId)!;
+      const page = this.#zoomedPage(win, now);
       if (page !== null) zoomed.push(page);
+      // (What its page is laid out for now, live: where a hold of it starts — Win.hold.)
+      if (!win.drawn && win.hold === null && win.mini === null && win.mask === null) win.laid = { box: { ...(win.growTo?.to ?? win.rect) }, zoom: page?.zoom ?? 1 };
     }
     zoomed.splice(MAX_DESK_WINDOWS);
     const dockHover = this.#dockHover;
@@ -6267,6 +6509,17 @@ export class DeskEngine {
   #zoomedPage(win: Win, now: number): DeskZoomedPage | null {
     if (!isTabWindow(win.tabId) || win.mask !== null || win.unmasking !== null) return null;
     const mini = win.mini !== null || win.miniMotion === "out";
+    // Held while its window is resized: laid out as it was, drawn at the zoom it had (Win.hold).
+    const hold = win.hold;
+    if (hold !== null && !mini && win.growTo === null) {
+      const insets = this.#insets(win);
+      return {
+        tabId: win.tabId,
+        width: Math.max(1, Math.round(hold.box.w - insets.left - insets.right)),
+        height: Math.max(1, Math.round(hold.box.h - insets.top - insets.bottom)),
+        zoom: hold.zoom,
+      };
+    }
     const box = mini ? (win.target ?? win.rect) : (win.growTo?.to ?? win.rect);
     const zoom = win.mini !== null ? DESK_MINI_ZOOM : pageZoom(box, this.#usable(), PAGE_ZOOM_STRENGTH[this.#host.variants().zoom]);
     if (zoom === 1 && !mini && win.growTo === null && !this.#drawerHeld(win, now)) return null;
@@ -6544,6 +6797,8 @@ export class DeskEngine {
       tween: null,
       growTo: null,
       shrinkTo: null,
+      hold: null,
+      laid: null,
       unmasking: null,
       revealed: false,
       homeward: false,

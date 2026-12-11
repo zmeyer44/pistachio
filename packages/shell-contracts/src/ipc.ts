@@ -363,13 +363,73 @@ export interface ShellRunSnapshot {
 }
 
 export interface BrowserLayout {
-  views: Array<{ tabId: string; bounds: ContentBounds }>;
+  views: Array<{ tabId: string; bounds: ContentBounds; follow?: ViewFollow }>;
   /**
    * The views are listed bottom to top and may overlap (the desk,
    * @pistachio/shell-contracts/desk): main stacks the live pages in that
    * order. Panes never overlap, so the pane grid leaves it unset.
    */
   stacked?: boolean;
+  /**
+   * The window's content size (DIP: the shell's innerWidth and innerHeight)
+   * these boxes were laid out for — performance switch
+   * `resize-main-geometry` (docs/performance.md). With it, main places a
+   * view that has a `follow` itself as the window changes size, before the
+   * shell's next word, and reads a word laid out for an older size against
+   * the size the window has now.
+   */
+  for?: { width: number; height: number };
+}
+
+/**
+ * How a view's box follows the window's content size until the shell's next
+ * layout (BrowserLayout.for): at a size `dw` wider and `dh` taller than the
+ * one it was laid out for, its box is (x + kx·dw, y + ky·dh, width + kw·dw,
+ * height + kh·dh), each rounded as the shell rounds its own. Unrounded, so
+ * the box main reaches is the box the shell's next word gives, to the pixel,
+ * and the page is not resized twice. Given only for a box that is a straight
+ * function of the window's size while the shell holds its layout (the desk:
+ * a live window at rest, not masked, minimized, zoomed or moving —
+ * desk-engine `#follow`).
+ */
+export interface ViewFollow {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kx: number;
+  ky: number;
+  kw: number;
+  kh: number;
+  /**
+   * The edge the box is cut at below (the desk's foot: unrounded, moving px
+   * for px with the window's height), or none: a window resting on the
+   * desk's foot is cut there as the shell cuts it, rounded apart from its top.
+   */
+  foot?: number;
+}
+
+/**
+ * A view's box rounded to whole px as both sides round it under the switch:
+ * nudged past a half first, so a box that is exactly half a px over (two
+ * windows sharing a desk an odd number of px wide) rounds the same way
+ * whichever float error the engine's step-by-step rescale or main's one
+ * step carried into it.
+ */
+export function followRound(value: number): number {
+  return Math.round(value + 1e-6);
+}
+
+/** Where a view that follows the window lies at a content size `dw` wider and `dh` taller than its layout's (main's half of ViewFollow). */
+export function followedBox(follow: ViewFollow, dw: number, dh: number): ContentBounds {
+  const y = followRound(follow.y + follow.ky * dh);
+  const height = followRound(follow.height + follow.kh * dh);
+  return {
+    x: followRound(follow.x + follow.kx * dw),
+    y,
+    width: Math.max(1, followRound(follow.width + follow.kw * dw)),
+    height: Math.max(1, follow.foot === undefined ? height : Math.min(height, followRound(follow.foot + dh) - y)),
+  };
 }
 
 /** A background video's live native view, fitted into the sidebar player. */
@@ -1345,10 +1405,30 @@ export interface NativeSurfaceApi {
   /** Which tabs are desk windows and which key grabs one from inside its page; null when no desk is up. */
   setDesk(state: DeskState | null): void;
   /**
+   * The address bar's active row now leads to `url` (typed, a search, a
+   * history row): main warms the connection it will need before ↵, in the
+   * Profile of `tabId`'s page (null: a new tab in the space in front).
+   * Fire-and-forget; nothing is sent but handshakes. `likely`: an address
+   * typed or visited (not a search), which main may load out of sight
+   * (its `prerender-typed` switch).
+   */
+  warmAddress(tabId: string | null, url: string, likely?: boolean): void;
+  /**
    * Stills of these tabs' pages, shown or not, at most `width` device px wide.
    * A tab with no page to capture (asleep, shell-drawn, crashed) is left out.
    */
   captureTabStills(tabIds: string[], width: number): Promise<PaneStill[]>;
+  /**
+   * A performance switch (main's perf-flags.ts, docs/performance.md): main's
+   * PISTACHIO_PERF word for it, else `fallback`. Optional: a host without
+   * switches answers nothing, and the shell takes the fallback.
+   */
+  perfFlag?(name: string, fallback: boolean): boolean;
+  /**
+   * The person is about to choose this tab (its row pressed or rested on): main readies its page out of sight so it
+   * shows sooner (perf switch `switch-prewarm`). Null lets it go. Optional: a host without native views has nothing to ready.
+   */
+  prewarmTab?(tabId: string | null): void;
   /**
    * A still of a page asleep, at most `width` device px wide, for its
    * space's tile's card on the rail: main wakes it for the picture, at its
@@ -1376,6 +1456,11 @@ export interface NativeSurfaceApi {
   onDeskGrab(listener: (grab: DeskGrab) => void): () => void;
   /** Shift went down or up, in any of the window's views, while a desk is up (its snap key). */
   onDeskShift(listener: (held: boolean) => void): () => void;
+  /**
+   * ⌥ was held on its own long enough, in any of the window's views, for the shortcut sheet (true), or the hold
+   * ended — let go, another key, a press (false). @pistachio/shell-contracts/shortcut-sheet.
+   */
+  onShortcutSheet(listener: (open: boolean) => void): () => void;
   /** A desk page took a press, or Escape was struck, while a desk is up: its menus close. */
   onDeskPageInput(listener: (input: DeskPageInput) => void): () => void;
   /** The pointer came onto a zoomed desk page (a minimized window's), or went off it. */
@@ -1644,13 +1729,17 @@ export const NATIVE_SURFACE_MEMBERS = {
   prepareOverlay: "Captures the native tab views while they are still on screen.",
   setOverlay: "Hides and restores the native tab views under a shell overlay.",
   setDesk: "Arms main's hook on the desk windows' native page views for the grab key.",
+  warmAddress: "Preconnects the Electron session a native tab view loads in, before the address bar's navigation.",
   captureTabStills: "Captures native tab views, shown or hidden, for the desk's drawn windows.",
+  perfFlag: "Reads main's performance switches, which come from the desktop app's environment.",
+  prewarmTab: "Makes a hidden native tab view draw before it is shown.",
   previewTabStill: "Wakes a sleeping tab's native view for a capture, then puts it back to sleep.",
   deskLiveSource: "Hands the shell a capture of a native tab view, granted by main for that view's session.",
   deskPageCorners: "Reads two pixels of a native tab view, which only main can capture.",
   focusTab: "Hands the keyboard to one native tab view among the desk's several.",
   onDeskGrab: "Fires from main's mouse hook on a native page view.",
   onDeskShift: "Fires from main's relay of every view's keys, native page views included.",
+  onShortcutSheet: "Fires from main's relay of every view's keys, native page views included.",
   onDeskPageInput: "Fires from main's mouse hook on native page views and its relay of their keys.",
   onDeskHover: "Fires from main's mouse hook on native page views.",
   setDeskNotch: "Places the native notch view over the live desk pages under the Bar.",
@@ -1835,7 +1924,10 @@ export const IPC = {
   overlayPrepare: "pistachio:overlay-prepare",
   overlaySet: "pistachio:overlay-set",
   deskSet: "pistachio:desk-set",
+  addressWarm: "pistachio:address-warm",
   deskStillsCapture: "pistachio:desk-stills-capture",
+  perfFlags: "pistachio:perf-flags",
+  tabPrewarm: "pistachio:tab-prewarm",
   /** Shell → main: a still of a page asleep, woken for it (previewTabStill). */
   deskStillPreview: "pistachio:desk-still-preview",
   deskLiveSource: "pistachio:desk-live-source",
@@ -1843,6 +1935,7 @@ export const IPC = {
   deskFocus: "pistachio:desk-focus",
   deskGrab: "pistachio:desk-grab",
   deskShift: "pistachio:desk-shift",
+  shortcutSheet: "pistachio:shortcut-sheet",
   deskPageInput: "pistachio:desk-page-input",
   deskHover: "pistachio:desk-hover",
   deskNotchSet: "pistachio:desk-notch-set",

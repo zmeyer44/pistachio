@@ -165,6 +165,7 @@ export function DeskNub({
   menuOpen,
   chatsOpen,
   hovered,
+  tucked = false,
   faceTip,
   tip,
   veiled = false,
@@ -192,6 +193,8 @@ export function DeskNub({
   /** The conversations grown out of the past-chats droplet. */
   chatsOpen: boolean;
   hovered: boolean;
+  /** Tucked into the corner (⌥Space; nub-motion's `tuck` draws it going): no pointer, no keys, no tooltip. */
+  tucked?: boolean;
   /** The shell's tooltips; left out in main's notch view, which has none (`onItemHover` instead). */
   faceTip?: NubTip;
   tip?: (label: string) => NubTip;
@@ -271,6 +274,8 @@ export function DeskNub({
     "data-hovered": hovered ? "" : undefined,
     "data-acting": acting ? "" : undefined,
     "data-floating": floating ? "" : undefined,
+    "data-tucked": tucked ? "" : undefined,
+    inert: tucked,
     "aria-label": label.text,
     "aria-haspopup": "menu" as const,
     "aria-expanded": menuOpen,

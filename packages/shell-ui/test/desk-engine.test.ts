@@ -21,12 +21,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DragSample } from "@pistachio/shell-contracts/chrome";
 import { isDeskState, MAX_DESK_WINDOWS, type DeskState } from "@pistachio/shell-contracts/desk";
-import { NATIVE_SURFACE_MEMBERS, type BrowserLayout } from "@pistachio/shell-contracts/ipc";
+import { followedBox, NATIVE_SURFACE_MEMBERS, type BrowserLayout } from "@pistachio/shell-contracts/ipc";
 import { setShellApi, type ShellApiBridge } from "../src/api";
 import { DeskEngine, takesOnInPlace, type DeskHost, type DeskLayoutMoment, MASK_INSETS, WINDOW_INSETS } from "../src/components/desk/desk-engine";
 import type { DockTargets } from "../src/lib/desk/dock-drop";
 import { carrySize, centeredRect, denormalizeRect, DESK_GAP, normalizeRect, rescaleRect, tileRects, windowSize, zoneRect, type Point, type Rect } from "../src/lib/desk/geometry";
 import { DEFAULT_DESK_VARIANTS, type SavedDeskWindow } from "../src/lib/desk/store";
+import { setShellPerfForTests } from "../src/lib/perf";
 
 /**
  * Every page at its own size, as these were written for (Page zoom's Fit: desk-page-zoom.test.ts). (Until 2026-10-12
@@ -136,6 +137,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   setShellApi({} as unknown as ShellApiBridge);
+  setShellPerfForTests(null);
 });
 
 describe("the desk's first layout", () => {
@@ -2421,6 +2423,28 @@ describe("passing the desk to another space, its windows dismissed where they st
     desk.destroy();
   });
 
+  it("Live arrival (perf switch switch-live-arrival): the chosen space's windows are live at their places in the first layout, the windows left still bloom away", () => {
+    const { layouts } = native({ stills: true });
+    const desk = engine({ hasLivePage: (tabId) => tabId === "b-0", spaceSwitch: () => ({ exit: "bloom", arrival: "matched" }), liveArrival: () => true });
+    desk.start([{ tabId: "a-0", rect: box(0.1) }], "a-0", ["a-0"], null, "A");
+    const going = element();
+    desk.attachWindow("a-0", going as unknown as HTMLElement);
+    settle();
+    layouts.length = 0;
+    desk.switchGroup({ from: "A", groupId: "B", tabIds: ["b-0"], saved: [{ tabId: "b-0", rect: box(0.55) }], entry: "b-0" });
+    const coming = element();
+    desk.attachWindow("b-0", coming as unknown as HTMLElement);
+    expect(layouts[0]!.views.map((view) => view.tabId)).toEqual(["b-0"]);
+    expect(coming.dataset["switching"]).toBeUndefined();
+    step(6);
+    // Meanwhile the window left blooms away under it, as Bloom says.
+    expect(going.style["filter"]).toMatch(/^blur\(/);
+    expect(desk.getView().windows.find((window) => window.tabId === "b-0")!.flight).toBeNull();
+    settle();
+    expect(desk.windowTabIds()).toEqual(["b-0"]);
+    desk.destroy();
+  });
+
   it("Recede: the desk steps back as one sheet, every window about the desk's centre", () => {
     const { desk, going, left } = passing("recede");
     step(4);
@@ -2802,7 +2826,7 @@ describe("a gutter between windows", () => {
 
   /** `count` live windows out, tiled (or where `saved` puts them), each with its element. */
   function open(count: number, saved: SavedDeskWindow[] | null = null) {
-    const { drag, layouts } = native();
+    const { drag, layouts, desks } = native();
     let wrote: SavedDeskWindow[] = [];
     const desk = engine({ hasLivePage: () => true, save: (windows) => (wrote = windows) });
     const stage = { left: 0, top: 0, width: 1600, height: 1000 };
@@ -2830,8 +2854,127 @@ describe("a gutter between windows", () => {
     };
     /** Main's box for a tab's live page, as last laid out. */
     const page = (tabId: string) => layouts.at(-1)!.views.find((view) => view.tabId === tabId)!.bounds;
-    return { desk, at, drag: drag_, page, stage, saved: () => wrote };
+    return { desk, at, drag: drag_, page, stage, saved: () => wrote, desks, sample: (sample: DragSample) => drag.sample?.(sample) };
   }
+
+  /** A window's page box as main hears it (DeskZoomedPage): its box less the frame's insets. */
+  const pageOf = (rect: Rect) => ({ width: Math.round(rect.w - WINDOW_INSETS.left - WINDOW_INSETS.right), height: Math.round(rect.h - WINDOW_INSETS.top - WINDOW_INSETS.bottom) });
+
+  it("holds both pages at the layouts they had while the gutter is in hand, the views following it — the growing one laid out again only a step ahead — and lays each out once at its size when let go (desk-resize-hold)", () => {
+    setShellPerfForTests({ "desk-resize-hold": true, "desk-resize-hold-shrink": true, "desk-resize-hold-stage": true });
+    const { desk, at, page, desks, sample } = open(2);
+    const left = zoneRect("left", usable);
+    const right = zoneRect("right", usable);
+    const x = right.x - DESK_GAP / 2;
+    desk.resize("tab-1", { left: true, right: false, top: false, bottom: false }, { clientX: x, clientY: 500, button: 0 });
+    const laidOut = new Set<number>();
+    for (let step = 1; step <= 10; step += 1) {
+      sample({ x: x + (160 * step) / 10, y: 500, phase: "move" });
+      run(1);
+      const zoomed = desks.at(-1)!.zoomed ?? [];
+      // The narrowing one stays laid out as it was; its view follows the gutter, cutting it.
+      expect(zoomed.find((entry) => entry.tabId === "tab-1")).toEqual({ tabId: "tab-1", ...pageOf(right), zoom: 1 });
+      expect(page("tab-1").width).toBe(pageOf(at("tab-1")).width);
+      // The widening one is laid out wider than its view, never narrower.
+      const grown = zoomed.find((entry) => entry.tabId === "tab-0")!;
+      expect(grown.width).toBeGreaterThanOrEqual(page("tab-0").width);
+      laidOut.add(grown.width);
+    }
+    // 160px wider over ten frames: laid out again on the way only a step at a time, ahead of it (HOLD_GROW_STEP), never once a frame.
+    expect(laidOut.size).toBeLessThanOrEqual(2);
+    sample({ x: 0, y: 0, phase: "cancel" });
+    settle();
+    expect(desks.at(-1)!.zoomed).toEqual([]);
+    expectRect(at("tab-0"), { ...left, w: left.w + 160 });
+    expect(page("tab-0").width).toBe(pageOf(at("tab-0")).width);
+    desk.destroy();
+  });
+
+  it("lets the held pages go when the gutter is taken out of hand — the window whose edge it was closed mid-drag — not only when it is let go (desk-resize-hold)", () => {
+    setShellPerfForTests({ "desk-resize-hold": true, "desk-resize-hold-shrink": true, "desk-resize-hold-stage": true });
+    const { desk, at, page, desks, sample } = open(2);
+    const right = zoneRect("right", usable);
+    const x = right.x - DESK_GAP / 2;
+    desk.resize("tab-1", { left: true, right: false, top: false, bottom: false }, { clientX: x, clientY: 500, button: 0 });
+    for (let step = 1; step <= 5; step += 1) {
+      sample({ x: x + (160 * step) / 5, y: 500, phase: "move" });
+      run(1);
+    }
+    // The window on the other side of the seam is held too, laid out a step wider than its view.
+    expect((desks.at(-1)!.zoomed ?? []).map((entry) => entry.tabId)).toContain("tab-0");
+    desk.closeWindow("tab-1");
+    settle();
+    // It is not left at the layout it had under the drag: its page is as wide as its window.
+    expect((desks.at(-1)!.zoomed ?? []).filter((entry) => entry.tabId === "tab-0")).toEqual([]);
+    expect(page("tab-0").width).toBe(pageOf(at("tab-0")).width);
+    desk.destroy();
+  });
+
+  it("with the switch off, lays both pages out at every size the gutter passes through", () => {
+    setShellPerfForTests({ "desk-resize-hold": false });
+    try {
+      const { desk, desks, sample } = open(2);
+      const right = zoneRect("right", usable);
+      const x = right.x - DESK_GAP / 2;
+      desk.resize("tab-1", { left: true, right: false, top: false, bottom: false }, { clientX: x, clientY: 500, button: 0 });
+      for (let step = 1; step <= 10; step += 1) {
+        sample({ x: x + (160 * step) / 10, y: 500, phase: "move" });
+        run(1);
+        expect(desks.at(-1)!.zoomed).toEqual([]);
+      }
+      sample({ x: 0, y: 0, phase: "cancel" });
+      settle();
+      desk.destroy();
+    } finally {
+      setShellPerfForTests(null);
+    }
+  });
+
+  it("holds every page at its layout while the desk itself is resized, and lays each out once the desk has held still a moment (desk-resize-hold)", () => {
+    setShellPerfForTests({ "desk-resize-hold": true, "desk-resize-hold-shrink": true, "desk-resize-hold-stage": true });
+    const { desk, at, page, stage, desks } = open(2);
+    const left = zoneRect("left", usable);
+    stage.width = 1500;
+    desk.measure();
+    run(1);
+    // The views follow the desk; the pages are laid out as they were.
+    expect(page("tab-0").width).toBe(pageOf(at("tab-0")).width);
+    expect(desks.at(-1)!.zoomed?.find((entry) => entry.tabId === "tab-0")).toEqual({ tabId: "tab-0", ...pageOf(left), zoom: 1 });
+    stage.width = 1400;
+    desk.measure();
+    run(1);
+    expect(desks.at(-1)!.zoomed?.find((entry) => entry.tabId === "tab-0")).toEqual({ tabId: "tab-0", ...pageOf(left), zoom: 1 });
+    // Held still: let go, each laid out at its own size.
+    clock += 200;
+    desk.refresh();
+    settle();
+    expect(desks.at(-1)!.zoomed).toEqual([]);
+    expectRect(at("tab-0"), zoneRect("left", { ...usable, w: 1400 }));
+    desk.destroy();
+  });
+
+  it("growing with the desk, a page as tall as the desk is laid out again a step ahead of its view, never once a frame (desk-resize-hold-stage)", () => {
+    setShellPerfForTests({ "desk-resize-hold": true, "desk-resize-hold-shrink": true, "desk-resize-hold-stage": true });
+    const { desk, page, stage, desks } = open(2);
+    const laidOut = new Set<number>();
+    for (let step = 1; step <= 10; step += 1) {
+      stage.height = 1000 + 12 * step;
+      desk.measure();
+      run(1);
+      const held = desks.at(-1)!.zoomed?.find((entry) => entry.tabId === "tab-0");
+      expect(held).toBeDefined();
+      // Never shorter than its view: the view shows no strip past the page.
+      expect(held!.height).toBeGreaterThanOrEqual(page("tab-0").height);
+      laidOut.add(held!.height);
+    }
+    // (Capped at the desk's height, the step was nothing, and the page was laid out every frame — 2026-12-09.)
+    expect(laidOut.size).toBeLessThanOrEqual(2);
+    clock += 200;
+    desk.refresh();
+    settle();
+    expect(desks.at(-1)!.zoomed).toEqual([]);
+    desk.destroy();
+  });
 
   it("resizes both halves of a split: one wider, the other narrower, the gutter kept, and main hears both", () => {
     const { desk, at, drag, page, saved } = open(2);
@@ -3203,6 +3346,45 @@ describe("a space of tabs (docs/space-tabs.md): one page at a time, filling the 
     desk.destroy();
   });
 
+  it("with live arrival (perf switch switch-live-arrival), the chosen tab's page is in the first layout after the choice, on top, filling the desk — the one there still goes as Bloom says, under it", () => {
+    const { layouts } = native({ stills: true });
+    // (The page going has no live page here, so it blooms away at once: the fake host never decodes a still.)
+    const desk = engine({ hasLivePage: (tabId) => tabId === "tab-1", spaceSwitch: () => ({ exit: "bloom", arrival: "matched" }), liveArrival: () => true });
+    desk.start([], "tab-0", tabIds(2), null, "S", 0, true);
+    desk.attachWindow("tab-0", element() as unknown as HTMLElement);
+    settle();
+    layouts.length = 0;
+    desk.activeChanged("tab-1");
+    const coming = element();
+    desk.attachWindow("tab-1", coming as unknown as HTMLElement);
+    // Reported at once, in the choice's own render: no still to come in as, no wait for the page going to have one.
+    expect(layouts[0]!.views.at(-1)?.tabId).toBe("tab-1");
+    expect(layouts[0]!.views.at(-1)!.bounds).toMatchObject({ x: Math.round(usable.x), y: Math.round(usable.y) });
+    expect(desk.getView().windows.find((window) => window.tabId === "tab-1")!.flight).toBeNull();
+    expect(coming.dataset["switching"]).toBeUndefined();
+    expect(desk.isStaying("tab-0")).toBe(false);
+    settle();
+    expect(desk.windowTabIds()).toEqual(["tab-1"]);
+    expect(layouts.at(-1)!.views.map((view) => view.tabId)).toEqual(["tab-1"]);
+    desk.destroy();
+  });
+
+  it("with live arrival, a live page going under the page come in filling the desk comes down in that same first layout: no still to wait for", () => {
+    const { layouts } = native();
+    const desk = engine({ hasLivePage: () => true, spaceSwitch: () => ({ exit: "bloom", arrival: "matched" }), liveArrival: () => true });
+    desk.start([], "tab-0", tabIds(2), null, "S", 0, true);
+    desk.attachWindow("tab-0", element() as unknown as HTMLElement);
+    settle();
+    expect(layouts.at(-1)!.views.map((view) => view.tabId)).toEqual(["tab-0"]);
+    layouts.length = 0;
+    desk.activeChanged("tab-1");
+    desk.attachWindow("tab-1", element() as unknown as HTMLElement);
+    expect(layouts[0]!.views.map((view) => view.tabId)).toEqual(["tab-1"]);
+    settle();
+    expect(desk.windowTabIds()).toEqual(["tab-1"]);
+    desk.destroy();
+  });
+
   it("brings a tab chosen back a moment after it went back from where it had got to, rather than anew", () => {
     const { desk, attach } = tabbed({ host: { spaceSwitch: () => ({ exit: "bloom", arrival: "matched" }) } });
     desk.activeChanged("tab-1");
@@ -3415,5 +3597,88 @@ describe("a space of tabs (docs/space-tabs.md): one page at a time, filling the 
     // (Leaving it saves nothing: it was a space of tabs.)
     expect(saves.slice(before).some((save) => save.ids.includes("s-1"))).toBe(false);
     desk.destroy();
+  });
+});
+
+/* ------------------- main follows the window (resize-main-geometry) ------------------- */
+
+describe("the boxes main carries with the window (resize-main-geometry)", () => {
+  let restoreNow: () => void = () => undefined;
+  beforeEach(() => {
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    restoreNow = () => spy.mockRestore();
+  });
+  afterEach(() => restoreNow());
+
+  /** The window's content around the stage: a 48px sidebar at its left, a 16px gutter under it. */
+  const AROUND = { w: 48, h: 16 };
+
+  /** `count` live windows out, tiled (one: filling the desk), the window's content size kept with the stage's. */
+  function open(count: number) {
+    const { layouts, desks } = native();
+    const desk = engine({ hasLivePage: () => true });
+    const stage = { left: 48, top: 0, width: 1600, height: 1000 };
+    const win = globalThis.window as unknown as { innerWidth: number; innerHeight: number };
+    const size = (width: number, height: number): void => {
+      stage.width = width;
+      stage.height = height;
+      win.innerWidth = width + AROUND.w;
+      win.innerHeight = height + AROUND.h;
+    };
+    size(1600, 1000);
+    desk.attachStage({ getBoundingClientRect: () => stage } as unknown as HTMLElement);
+    const ids = tabIds(count);
+    desk.start([], "tab-0", ids);
+    for (const tabId of ids.slice(1)) desk.add(tabId, { focus: false });
+    for (const tabId of ids) desk.attachWindow(tabId, element() as unknown as HTMLElement);
+    settle();
+    desk.applyLayout(new Map(tileRects(count, usable).map((rect, index) => [ids[index]!, rect])));
+    settle();
+    return { desk, layouts, desks, size };
+  }
+
+  /** Main's arithmetic (BrowserController #followedBounds): a layout's follow carried to the content size `width` × `height`. */
+  const carried = (layout: BrowserLayout, tabId: string, width: number, height: number) =>
+    followedBox(layout.views.find((candidate) => candidate.tabId === tabId)!.follow!, width - layout.for!.width, height - layout.for!.height);
+
+  it("says what size each layout was for, and the box main reaches for the next size is the box the engine then lays out, to the pixel", () => {
+    setShellPerfForTests({ "resize-main-geometry": true });
+    for (const count of [1, 2, 3]) {
+      const { desk, layouts, size } = open(count);
+      let width = 1600;
+      let height = 1000;
+      // A drag of the window's corner: narrower and shorter a step at a time, then wider and taller again.
+      const steps: Array<[number, number]> = [...Array.from({ length: 12 }, (): [number, number] => [-13, -7]), ...Array.from({ length: 12 }, (): [number, number] => [17, 5])];
+      for (const [dw, dh] of steps) {
+        const before = layouts.at(-1)!;
+        expect(before.for).toEqual({ width: width + AROUND.w, height: height + AROUND.h });
+        for (const view of before.views) expect(view.follow, `${count} windows: ${view.tabId}`).toBeDefined();
+        width += dw;
+        height += dh;
+        size(width, height);
+        const predicted = before.views.map((view) => carried(before, view.tabId, width + AROUND.w, height + AROUND.h));
+        desk.measure();
+        const after = layouts.at(-1)!;
+        expect(after).not.toBe(before);
+        expect(after.views.map((view) => view.bounds), `${count} windows at ${width}×${height}`).toEqual(predicted);
+      }
+      desk.destroy();
+    }
+  });
+
+  it("gives no follow for a minimized window, nor any layout its size, with the switch off", () => {
+    setShellPerfForTests({ "resize-main-geometry": true });
+    const { desk, layouts } = open(2);
+    desk.minimize("tab-1");
+    settle();
+    const minimized = layouts.at(-1)!.views.find((view) => view.tabId === "tab-1");
+    expect(minimized === undefined || minimized.follow === undefined).toBe(true);
+    expect(layouts.at(-1)!.views.find((view) => view.tabId === "tab-0")!.follow).toBeDefined();
+    desk.destroy();
+    setShellPerfForTests({ "resize-main-geometry": false });
+    const off = open(1);
+    expect(off.layouts.at(-1)!.for).toBeUndefined();
+    expect(off.layouts.at(-1)!.views.every((view) => view.follow === undefined)).toBe(true);
+    off.desk.destroy();
   });
 });

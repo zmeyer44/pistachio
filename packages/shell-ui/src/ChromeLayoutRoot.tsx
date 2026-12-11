@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { UrlBar } from "./components/UrlBar";
 import { TabSwitcher } from "./components/TabSwitcher";
+import { ShortcutSheet } from "./components/ShortcutSheet";
 import { SidebarLayout } from "./layouts/SidebarLayout";
 import { useSidebarMode } from "./lib/sidebar-mode";
 import { useAppStore } from "./store";
@@ -23,6 +24,7 @@ export function ChromeLayoutRoot() {
       <SidebarLayout />
       <UrlBar />
       <TabSwitcher />
+      <ShortcutSheet />
     </>
   );
 }

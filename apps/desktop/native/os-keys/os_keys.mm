@@ -1,7 +1,7 @@
 /**
  * The modifier keys as the OS has them now (main/os-keys.ts; docs/desk.md, "Engine notes").
  *
- * The desk follows its grab key (Shift, unless set otherwise) and its snap key from the key events the window's views
+ * The desk follows its grab key (Shift and Option, unless set otherwise) and its snap key from the key events the window's views
  * are sent, since a mouse event reaching main carries no modifiers. A key that goes up where the window never hears it —
  * ⌘⇧4 takes the keyboard for its crosshair, and the keys are let go there — was held for good as far as the desk knew:
  * every press on a page grabbed its window until some key was pressed again. AppKit knows better: the keys down now,

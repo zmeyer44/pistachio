@@ -63,7 +63,7 @@ export interface SidebarShelfStore {
 /**
  * The live tabs, as the shelf needs to see them. Every member is one desktop
  * main's `BrowserController` already has, so it satisfies this port as it
- * stands; the cloud host implements the same nine.
+ * stands; the cloud host implements the same ten.
  */
 export interface SidebarTabHost {
   activeSpaceId(): string;
@@ -75,6 +75,11 @@ export interface SidebarTabHost {
   selectTab(tabId: string): Promise<void>;
   createTab(url: string, options?: { anchorId?: string; activate?: boolean }): Promise<string>;
   navigate(tabId: string, url: string): Promise<void>;
+  /**
+   * Close a tab, as the person's own close does (SidebarCommand `closePin`: a pin's page going with its pin). It may
+   * not go — a page with unsaved changes asks to stay — and then it is still listed (`tab`) when this settles.
+   */
+  closeTab(tabId: string): Promise<void>;
   /**
    * Put a day tab — with the tab group it is in, as one — at `index` among the day's row units (lone tabs, split
    * views, groups), or into the tab group `groupId`, at `index` among its tabs. A host without tab groups leaves this
@@ -178,6 +183,8 @@ export class SidebarController {
         return this.#pinTab(command.tabId, command.folderId, command.index);
       case "unpin":
         return this.#unpin(command.pinId, command.index);
+      case "closePin":
+        return this.#closePin(command.pinId);
       case "movePin": {
         const state = this.#state();
         const pin = pinOf(state, command.pinId);
@@ -381,6 +388,28 @@ export class SidebarController {
     if (pin === null) return;
     this.#set({ ...state, entries: removeEntry(state.entries, pin.id) });
     await this.#releaseAnchor(pin.id, pin.url, index);
+  }
+
+  /**
+   * A pin's page closed and the pin dropped with it (the row's ×). The page first — its own, or the one linked to it
+   * in a space — and the pin only once it has gone: a page that asked to stay keeps its pin, and nothing is ever left
+   * bound to a pin that is not there. Closed while the pin still stands, too, so a host with spaces titles the space
+   * its page led after it (the desktop's #letGoOfPage). With no page open, the pin is simply dropped.
+   */
+  async #closePin(pinId: string): Promise<void> {
+    if (pinOf(this.#state(), pinId) === null) return;
+    const page = this.#pageOf(pinId);
+    if (page !== null) {
+      await this.#browser.closeTab(page.id);
+      if (this.#browser.tab(page.id) !== null) return;
+    }
+    // (Read again: the close was awaited, and the shelf may have changed under it.)
+    const state = this.#state();
+    const pin = pinOf(state, pinId);
+    if (pin === null) return;
+    this.#set({ ...state, entries: removeEntry(state.entries, pin.id) });
+    // A page bound to it since — the pin chosen again while its old page was asked to go — is a day tab, as Unpin leaves it.
+    await this.#releaseAnchor(pin.id, pin.url, undefined);
   }
 
   async #releaseAnchor(anchorId: string, url: string, index: number | undefined): Promise<void> {

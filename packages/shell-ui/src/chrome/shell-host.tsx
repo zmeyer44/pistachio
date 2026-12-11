@@ -62,6 +62,9 @@ export function shellStateOf(state: AppState): ShellState {
 /** A shell overlay is up over the native views (ShellState.veiled): they stay underneath it. */
 export function veiledOf(state: AppState): boolean {
   return (
+    // The walkthrough and the sign-in screen take the whole window (App.tsx). Not counted until 2026-12-09: the
+    // chrome's own views — the find bar, a floating video, the parked windows — stood over them.
+    state.onboardingOpen ||
     state.overlay === "url" ||
     state.overlay === "site" ||
     state.overlay === "watchtower" ||
@@ -71,6 +74,7 @@ export function veiledOf(state: AppState): boolean {
     state.overlay === "extension-sheet" ||
     state.overlay === "update" ||
     state.overlay === "tab-switcher" ||
+    state.overlay === "shortcut-sheet" ||
     state.overlay === "context-menu" ||
     state.overlay === "downloads" ||
     state.screenshotSelecting ||

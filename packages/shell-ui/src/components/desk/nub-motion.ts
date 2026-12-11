@@ -23,7 +23,7 @@
  */
 
 import { NUB_DROP_R, NUB_IDLE, NUB_SWELL, nubBetween, nubDrops, nubFace, nubLetGo, nubOutline, type NotchShape, type Point, type Rect } from "../../lib/desk/geometry";
-import { EASE_MORPH_OPEN, EASE_SMOOTH_OUT, clamp, springAt, springDone, type SpringConfig } from "../../lib/desk/motion";
+import { EASE_MORPH_OPEN, EASE_SMOOTH_OUT, clamp, cubicBezier, springAt, springDone, type SpringConfig } from "../../lib/desk/motion";
 
 /** Swelling under the pointer and settling back: transitions.dev's plus → menu morph's open and its quicker, calm close. */
 export const SWELL_IN_MS = 350;
@@ -102,6 +102,30 @@ export function laneAt(lane: Swelling, now = Date.now()): number {
   if (lane.ms <= 0) return lane.to;
   return lane.from + (lane.to - lane.from) * EASE_SMOOTH_OUT(clamp((now - lane.at) / lane.ms, 0, 1));
 }
+
+/**
+ * The nub tucked into the corner (⌥Space; DeskBar's `tucked`) and back out:
+ * all of it — its circle, its fillets, how far it sinks — shrinking along the
+ * line into the corner, as its hole drains there when it lets go for its menu
+ * (nubLetGo), until nothing of it is left; and out again, a little past its
+ * size and back, as it swells. A way on the wall clock like the swell, so
+ * main's notch view tucks the nub over a live page in step with the shell's
+ * own (DeskNotchFrame's `tuck`, `follow`): 0 out, 1 in.
+ */
+export const TUCK_IN_MS = 340;
+export const TUCK_OUT_MS = 420;
+/** Away gently, then into the corner and settled there: no overshoot (nothing of it may come back out past the corner). */
+const EASE_TUCK_IN = cubicBezier(0.5, 0, 0.2, 1);
+
+export function tuckAt(tuck: Swelling, now = Date.now()): number {
+  if (tuck.ms <= 0) return tuck.to;
+  const k = clamp((now - tuck.at) / tuck.ms, 0, 1);
+  const ease = tuck.to > tuck.from ? EASE_TUCK_IN : EASE_MORPH_OPEN;
+  return tuck.from + (tuck.to - tuck.from) * ease(k);
+}
+
+/** A tuck at rest out of the corner: the nub as it always was. */
+export const UNTUCKED: Swelling = { from: 0, to: 0, at: 0, ms: 0 };
 
 /** How much slower than life the nub moves (a capture slows it to see the goo): `--desk-nub-time-scale`, 1 unless set. */
 export function nubTimeScale(): number {
@@ -277,6 +301,8 @@ export class NubMotion {
   #swelling: Swelling = { from: 0, to: 0, at: 0, ms: 0 };
   /** How far it is drawn out along the foot for the extensions' pills (laneAt), px. */
   #lane: Swelling = { from: 0, to: 0, at: 0, ms: 0 };
+  /** How far it is tucked into the corner (tuckAt): 0 out, 1 gone. */
+  #tuck: Swelling = UNTUCKED;
   /** The nub's way out of the corner for its menu: 0 in it, 1 free. */
   #free: Track = { from: 0, to: 0, at: 0, delay: 0, spring: FREE_CLOSE, scale: 1 };
   #drops: Track[] = this.#rests.map(() => ({ from: 0, to: 0, at: 0, delay: 0, spring: DROP_CLOSE, scale: 1 }));
@@ -331,13 +357,30 @@ export class NubMotion {
   }
 
   /**
-   * The swell and the lane as the shell has them (DeskNotchFrame's `swelling` and `lane`), for main's notch view: read
-   * off the same wall clock there as here, so the view's nub and the shell's own swell and are drawn out as one — the
-   * view never starts a swell of its own a frame behind.
+   * Tucked into the corner (1), out of the way of the page under it, or back out (0); its way, for the notch view to
+   * read off the same clock. `lead` (ms): it sets off that much later — coming out over a live page, main's notch
+   * view is shown again first, so the way out is drawn there from its start. `settled`: there at once (the Bar come
+   * up with the nub tucked away already).
    */
-  follow(swelling: Swelling, lane: Swelling): void {
+  tuck(to: 0 | 1, lead = 0, settled = false): Swelling {
+    if (this.#tuck.to === to) return this.#tuck;
+    const now = Date.now();
+    const from = tuckAt(this.#tuck, now);
+    const ms = reduced() || settled ? 0 : Math.round((to === 1 ? TUCK_IN_MS : TUCK_OUT_MS) * nubTimeScale());
+    this.#tuck = { from, to, at: now + (ms > 0 ? Math.max(0, lead) * nubTimeScale() : 0), ms };
+    this.#kick();
+    return this.#tuck;
+  }
+
+  /**
+   * The swell, the lane and the tuck as the shell has them (DeskNotchFrame's `swelling`, `lane` and `tuck`), for main's
+   * notch view: read off the same wall clock there as here, so the view's nub and the shell's own swell, are drawn
+   * out and tuck away as one — the view never starts a swell of its own a frame behind.
+   */
+  follow(swelling: Swelling, lane: Swelling, tuck: Swelling = UNTUCKED): void {
     this.#swelling = swelling;
     this.#lane = lane;
+    this.#tuck = tuck;
     this.#kick();
   }
 
@@ -502,14 +545,23 @@ export class NubMotion {
     // the fill over it, and its circle in the goo), the neck it pulls from there, its own circle in the goo, its face.
     const s = swellAt(this.#swelling, wall);
     if (!swellDone(this.#swelling, wall)) moving = true;
-    const swelled = nubBetween(NUB_IDLE, NUB_SWELL, s);
+    // (Tucked into the corner, all of it shrinks along the line there: how much of it is out, past 1 a moment as it
+    // comes back out. Nothing left of it, it has no hole: the page under it is whole.)
+    const out = Math.max(0, 1 - tuckAt(this.#tuck, wall));
+    if (!swellDone(this.#tuck, wall)) moving = true;
+    const full = nubBetween(NUB_IDLE, NUB_SWELL, s);
+    const swelled = out === 1 ? full : { radius: full.radius * out, sink: full.sink * out, fillet: full.fillet * out };
     const freed = trackAt(this.#free, now);
     if (!trackDone(this.#free, now)) moving = true;
-    const { corner, button: shape } = nubLetGo(swelled, freed);
+    const letGo = nubLetGo(swelled, freed);
+    const corner = out < 0.02 ? null : letGo.corner;
+    const shape = letGo.button;
     // (Drawn out along the foot for the extensions' pills: the hole's, not the goo's.)
     const lane = laneAt(this.#lane, wall);
     if (!swellDone(this.#lane, wall)) moving = true;
-    const key = `${corner === null ? "-" : `${corner.radius.toFixed(2)}|${corner.sink.toFixed(2)}|${corner.fillet.toFixed(2)}`}|${shape.radius.toFixed(2)}|${shape.sink.toFixed(2)}|${this.#host.corner().toFixed(1)}|${lane.toFixed(2)}`;
+    // (At rest — not swelled, in the corner, all of it out — it is drawn as it lies, whatever the hundredth it came from.)
+    const still = s === 0 && freed === 0 && out === 1;
+    const key = `${corner === null ? "-" : `${corner.radius.toFixed(2)}|${corner.sink.toFixed(2)}|${corner.fillet.toFixed(2)}`}|${shape.radius.toFixed(2)}|${shape.sink.toFixed(2)}|${this.#host.corner().toFixed(1)}|${lane.toFixed(2)}|${still ? "rest" : out < 1 ? "tuck" : ""}`;
     if (key !== this.#shapeKey) {
       this.#shapeKey = key;
       this.#host.shape(corner, lane);
@@ -522,11 +574,14 @@ export class NubMotion {
       parts.blob.setAttribute("r", shape.radius.toFixed(2));
       const k = shape.radius / NUB_IDLE.radius;
       const shift = -(shape.sink - NUB_IDLE.sink);
-      parts.face.style.transform = s === 0 && freed === 0 ? "" : `translate(${shift.toFixed(2)}px, ${shift.toFixed(2)}px) scale(${k.toFixed(4)})`;
+      parts.face.style.transform = still ? "" : `translate(${shift.toFixed(2)}px, ${shift.toFixed(2)}px) scale(${k.toFixed(4)})`;
       // (Free, its mark is centred on it: in the corner, it sits where the circle shows, a little up and in — 1px, its
-      // margin's half, .desk-nub-mark — so it comes that far back down and out.)
+      // margin's half, .desk-nub-mark — so it comes that far back down and out. Tucking, it goes into the corner with
+      // the circle, the same size on it, and fades as it goes, so no speck of it is left there.)
       const centred = clamp(freed, 0, 1);
-      parts.mark.style.transform = s === 0 && freed === 0 ? "" : `translate(${centred.toFixed(2)}px, ${centred.toFixed(2)}px) scale(${((1 + 0.08 * s) / k).toFixed(4)})`;
+      const mark = k > 0.001 ? ((1 + 0.08 * s) * Math.min(1, out)) / k : 0;
+      parts.mark.style.transform = still ? "" : `translate(${centred.toFixed(2)}px, ${centred.toFixed(2)}px) scale(${mark.toFixed(4)})`;
+      parts.face.style.opacity = out >= 1 ? "" : smooth(0.05, 0.55, out).toFixed(3);
     }
     const centre: Point = { x: -shape.sink, y: -shape.sink };
     // The neck the nub pulls from the corner as it lifts out, until it snaps.

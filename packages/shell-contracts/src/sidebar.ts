@@ -333,6 +333,12 @@ export type SidebarCommand =
   | { type: "pinTab"; tabId: string; folderId: string | null; index: number }
   /** Drop a pin; its live tab (if any) becomes a day tab at `index` among them. Without a live tab, `index` opens one. */
   | { type: "unpin"; pinId: string; index?: number }
+  /**
+   * Close a pin's page and drop the pin with it (its row's ×, since 2026-11-25; until then the × closed the page and
+   * kept the pin). The page — its own, or the one linked to it in a space — closes as any tab does, and the pin goes
+   * once it has: a page that asks to stay, and is let, keeps its pin. With no page open, the pin is dropped.
+   */
+  | { type: "closePin"; pinId: string }
   | { type: "movePin"; pinId: string; folderId: string | null; index: number }
   /** Take a pin's live tab back to the address it was pinned at. */
   | { type: "returnToPinned"; pinId: string }
@@ -400,6 +406,8 @@ export function isSidebarCommand(value: unknown): value is SidebarCommand {
       return isId(c["tabId"]) && isFolderRef(c["folderId"]) && isIndex(c["index"]);
     case "unpin":
       return isId(c["pinId"]) && isOptionalIndex(c["index"]);
+    case "closePin":
+      return isId(c["pinId"]);
     case "movePin":
       return isId(c["pinId"]) && isFolderRef(c["folderId"]) && isIndex(c["index"]);
     case "returnToPinned":

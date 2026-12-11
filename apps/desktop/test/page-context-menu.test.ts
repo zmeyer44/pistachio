@@ -186,6 +186,27 @@ describe("buildPageContextMenu", () => {
     expect(run.copyText).toHaveBeenCalledWith("https://example.com/next");
   });
 
+  it("in a Glance, offers the page and link menus without a reader or a Glance of the Glance", () => {
+    const glance = state({ inGlance: true });
+    expect(shape(buildPageContextMenu(params(), glance, actions()))).toEqual([
+      "Back",
+      "Forward (disabled)",
+      "Reload",
+      "---",
+      "Save Page As…",
+      "Print…",
+      "---",
+      "View Page Source",
+      "Inspect",
+    ]);
+    const run = actions();
+    const onLink = buildPageContextMenu(params({ linkURL: "https://example.com/next" }), glance, run);
+    expect(shape(onLink)).toEqual(["Open Link in New Tab", "---", "Save Link As…", "Copy Link Address", "---", "Inspect"]);
+    click(onLink, "Open Link in New Tab");
+    expect(run.openInNewTab).toHaveBeenCalledWith("https://example.com/next");
+    expect(run.openInGlance).not.toHaveBeenCalled();
+  });
+
   it("copies the address of a mailto link and never opens privileged links", () => {
     const run = actions();
     const mail = buildPageContextMenu(params({ linkURL: "mailto:ada%40example.com?subject=hi" }), state(), run);

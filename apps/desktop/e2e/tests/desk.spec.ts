@@ -231,15 +231,20 @@ function strike(app: ElectronApplication, into: string | "shell", keyCode: strin
   );
 }
 
-/** Shift going down or up in a page, as main relays a page's keys (a page has the keyboard). */
-function pressShift(app: ElectronApplication, url: string, type: "keyDown" | "keyUp"): Promise<void> {
+/** A modifier key going down or up in a page, as main relays a page's keys (a page has the keyboard); `held` is what is down once it has. */
+function pressModifier(app: ElectronApplication, url: string, type: "keyDown" | "keyUp", keyCode: "Shift" | "Alt", held: Array<"shift" | "alt">): Promise<void> {
   return app.evaluate(
-    ({ webContents }, { url, type }) => {
+    ({ webContents }, { url, type, keyCode, held }) => {
       const contents = webContents.getAllWebContents().find((candidate) => candidate.getURL() === url)!;
-      contents.sendInputEvent({ type, keyCode: "Shift", modifiers: type === "keyDown" ? ["shift"] : [] });
+      contents.sendInputEvent({ type, keyCode, modifiers: held });
     },
-    { url, type },
+    { url, type, keyCode, held },
   );
+}
+
+/** Shift going down or up in a page: the desk's snap key, and half of its grab key. */
+function pressShift(app: ElectronApplication, url: string, type: "keyDown" | "keyUp"): Promise<void> {
+  return pressModifier(app, url, type, "Shift", type === "keyDown" ? ["shift"] : []);
 }
 
 const overlap = (a: Box, b: Box): boolean => a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1;
@@ -357,17 +362,21 @@ test.describe.serial("a space's desk, from its first window on", { tag: ["@desk"
     expect(resized.height).toBeLessThan(sized.height - 100);
     await expectLiveIn(app, shell, urls[0]!, ids[0]!);
 
-    // ── 6b. The grab key held, a live page shows the open hand; let go, the page has its own cursor back ─
+    // ── 6b. The grab key held — Shift and Option, both — a live page shows the open hand; let go, the page has its own cursor back ─
     const pageCursor = (): Promise<string> =>
       app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((candidate) => candidate.getURL() === url)!.executeJavaScript("getComputedStyle(document.body).cursor") as Promise<string>, urls[0]!);
     const ownCursor = await pageCursor();
     expect(ownCursor).not.toBe("grab");
     await pressShift(app, urls[0]!, "keyDown");
+    await pressModifier(app, urls[0]!, "keyDown", "Alt", ["shift", "alt"]);
     await expect.poll(pageCursor).toBe("grab");
-    await pressShift(app, urls[0]!, "keyUp");
+    // Shift alone is no grab key (it was, until 2026-11-24): Option let go, the hand goes though Shift is still down.
+    await pressModifier(app, urls[0]!, "keyUp", "Alt", ["shift"]);
     await expect.poll(pageCursor).toBe(ownCursor);
+    await pressShift(app, urls[0]!, "keyUp");
+    expect(await pageCursor()).toBe(ownCursor);
 
-    // ── 7. Grab a live page with Shift held: main hands the press to the desk ─
+    // ── 7. Grab a live page with Shift and Option held: main hands the press to the desk ─
     // Shift is the snap key too: held, it lights a tile; let go once the
     // press is taken, the window is placed freely.
     const pageHole = await box(shell, `${windowSelector(ids[0]!)} [data-testid="desk-window-page"]`);
@@ -386,10 +395,16 @@ test.describe.serial("a space's desk, from its first window on", { tag: ["@desk"
             globalY: content.y + hole.y + local.y + dy,
           });
           const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-          const held: Array<"shift"> = steps.keys === "down" ? ["shift"] : [];
-          // Shift goes down first, as a person holds it — main follows the key, not the press.
-          if (steps.keys === "down") contents.sendInputEvent({ type: "keyDown", keyCode: "Shift", modifiers: ["shift"] });
-          if (steps.keys === "up") contents.sendInputEvent({ type: "keyUp", keyCode: "Shift", modifiers: [] });
+          const held: Array<"shift" | "alt"> = steps.keys === "down" ? ["shift", "alt"] : [];
+          // The keys go down first, as a person holds them — main follows the keys, not the press.
+          if (steps.keys === "down") {
+            contents.sendInputEvent({ type: "keyDown", keyCode: "Shift", modifiers: ["shift"] });
+            contents.sendInputEvent({ type: "keyDown", keyCode: "Alt", modifiers: ["shift", "alt"] });
+          }
+          if (steps.keys === "up") {
+            contents.sendInputEvent({ type: "keyUp", keyCode: "Alt", modifiers: ["shift"] });
+            contents.sendInputEvent({ type: "keyUp", keyCode: "Shift", modifiers: [] });
+          }
           await wait(30);
           if (steps.press === "down") contents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, modifiers: [...held, "leftbuttondown"], ...at(0, 0) });
           for (let step = steps.from; step <= steps.to; step += 1) {

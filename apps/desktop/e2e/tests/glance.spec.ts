@@ -579,6 +579,83 @@ test.describe.serial("Glance", { tag: ["@glance"] }, () => {
     await captureWindow(app, "07-blank-link-stays-in-glance.png");
   });
 
+  // Until 2026-12-09 a press of the other button on a Glance's page brought nothing up: the page menu was kept from every
+  // page that is not a listed tab, which a Glance's is not.
+  test("a Glance's page has the page's menu: its items act on the Glance's own page, and a link opens beside the Glance's tab", async () => {
+    await ownerAlone();
+    const owner = await pageAt(app, OWNER_URL);
+    const preview = await openGlance(owner, shell, app);
+    const previewView = (await tabViews(app)).find(({ url }) => url === PREVIEW_URL);
+    if (previewView === undefined) throw new Error("Glance view is unavailable");
+
+    // A native menu cannot be driven from here: main keeps each template the page menu builds, and nothing pops up.
+    type Held = { __glanceMenus?: Electron.MenuItemConstructorOptions[][]; __buildMenu?: unknown };
+    await app.evaluate(({ Menu }) => {
+      const held = globalThis as { __glanceMenus?: Electron.MenuItemConstructorOptions[][]; __buildMenu?: unknown };
+      held.__glanceMenus = [];
+      held.__buildMenu ??= Menu.buildFromTemplate;
+      Menu.buildFromTemplate = ((template: Electron.MenuItemConstructorOptions[]) => {
+        held.__glanceMenus!.push(template);
+        return { popup() {}, closePopup() {}, append() {} };
+      }) as unknown as typeof Menu.buildFromTemplate;
+    });
+    const menus = (): Promise<string[][]> =>
+      app.evaluate(() => ((globalThis as Held).__glanceMenus ?? []).map((menu) => menu.map((item) => item.label ?? item.role ?? item.type ?? "")));
+    const choose = (index: number, label: string): Promise<string> =>
+      app.evaluate(
+        (_electron, { index, label }) => {
+          const item = ((globalThis as Held).__glanceMenus ?? [])[index]?.find((candidate) => candidate.label === label);
+          if (item === undefined) return "missing";
+          if (item.enabled === false) return "disabled";
+          (item.click as () => void)();
+          return "ok";
+        },
+        { index, label },
+      );
+    try {
+      // On the page itself: the page's items, without the reader — a tab's.
+      await preview.locator("body").click({ button: "right", position: { x: 4, y: 4 } });
+      await expect.poll(async () => (await menus()).length).toBe(1);
+      const onPage = (await menus())[0]!;
+      expect(onPage).toEqual(expect.arrayContaining(["Back", "Forward", "Reload", "Save Page As…", "Print…", "Inspect"]));
+      expect(onPage).not.toContain("Show Reader");
+
+      // Reload reloads the Glance's page, and leaves the page it is over alone.
+      await preview.evaluate(() => ((window as unknown as { __marked?: boolean }).__marked = true));
+      await owner.evaluate(() => ((window as unknown as { __marked?: boolean }).__marked = true));
+      expect(await choose(0, "Reload")).toBe("ok");
+      await expect.poll(() => preview.evaluate(() => (window as unknown as { __marked?: boolean }).__marked === true).catch(() => true)).toBe(false);
+      expect(await owner.evaluate(() => (window as unknown as { __marked?: boolean }).__marked === true)).toBe(true);
+      await expect(shell.getByTestId("glance-overlay")).toBeVisible();
+
+      // On a link: a new tab, never a Glance of the Glance.
+      await preview.evaluate((href) => {
+        const link = document.createElement("a");
+        link.id = "glance-menu-link";
+        link.href = href;
+        link.textContent = "North invoices";
+        link.style.cssText = "display:block;padding:12px;font-size:18px";
+        document.body.prepend(link);
+      }, OTHER_URL);
+      await preview.locator("#glance-menu-link").click({ button: "right" });
+      await expect.poll(async () => (await menus()).length).toBe(2);
+      const onLink = (await menus())[1]!;
+      expect(onLink).toEqual(expect.arrayContaining(["Open Link in New Tab", "Copy Link Address"]));
+      expect(onLink).not.toContain("Open Link in Glance");
+
+      // The new tab is a tab of the Glance's tab's space, after it — the Glance's own page is no tab to stand beside.
+      expect(await choose(1, "Open Link in New Tab")).toBe("ok");
+      await expect.poll(async () => (await shellSnapshot(shell)).tabs.map(({ url }) => url)).toEqual([OWNER_URL, OTHER_URL]);
+    } finally {
+      await app.evaluate(({ Menu }) => {
+        const held = globalThis as { __glanceMenus?: unknown; __buildMenu?: unknown };
+        if (held.__buildMenu !== undefined) Menu.buildFromTemplate = held.__buildMenu as typeof Menu.buildFromTemplate;
+        held.__buildMenu = undefined;
+        held.__glanceMenus = undefined;
+      });
+    }
+  });
+
   // A Glance is the tab's it was opened from: another tab chosen, it goes down as its tab's page goes from view — its own
   // page kept, never reloaded — and its tab chosen again, it is back as it was. Each tab has its own; one goes with its tab; taken
   // in, it is an ordinary tab.

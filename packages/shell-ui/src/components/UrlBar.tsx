@@ -14,6 +14,7 @@ import { Favicon, TabMark } from "./Favicon";
 import { Kbd } from "./ui/kbd";
 import { useIntentOrder } from "../lib/use-address-intent";
 import { useFieldPreview } from "../lib/use-field-preview";
+import { useAddressWarmup } from "../lib/use-address-warmup";
 import { useLocalApps } from "../lib/use-local-apps";
 import { localAppDetail, localAppMatches, trayGroups } from "../lib/local-tray";
 import { deskAvailable, newSpaceAt, openEntry } from "../lib/desk/open";
@@ -356,6 +357,8 @@ function UrlBarDialog() {
   const zones = useMemo(() => zonesOf(entries), [entries]);
   const total = entries.length;
   const preview = useFieldPreview({ inputRef, typed: query, entries, selected });
+  // The active row's destination, named to main a moment after it settles: its connection is warm by ↵.
+  useAddressWarmup(tab?.id ?? null, open ? entries[selected] : undefined);
 
   useEffect(() => {
     setSelected(home);

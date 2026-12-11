@@ -134,11 +134,10 @@ test.describe.serial("the sidebar shelf", { tag: ["@sidebar"] }, () => {
     await expect(sidebar.getByTestId("sidebar-tab-list").getByTestId("human-tab")).toHaveCount(0);
     await atRest(app, shell, "02-pinned.png");
 
-    // Closing from the row's hover control leaves the pin, dimmed, and a
-    // click brings it back. Keep this on the direct control rather than the
-    // context menu so pinned rows cannot silently regress to a no-op.
-    await pin.hover();
-    await pin.getByRole("button", { name: /^Close / }).click();
+    // Closing its page from the menu leaves the pin, dimmed, and a click
+    // brings it back. (The row's own × closes the page AND drops the pin,
+    // since 2026-11-25: the group's last test.)
+    await pick(shell, pin, "Close tab");
     // Its page was the Profile's last tab: main stands a fresh empty space up, current, and the double sidebar's card
     // shows it — Pinned is Home's (docs/double-sidebar.md). Home chosen on the rail, with no Home tab left, opens one.
     await expect(shell.getByTestId("space-view")).toHaveCount(1);
@@ -351,6 +350,42 @@ test.describe.serial("the sidebar shelf", { tag: ["@sidebar"] }, () => {
     menu = shell.getByTestId("context-menu");
     await menu.getByRole("menuitem", { name: "Close selected tabs" }).click();
     await expect(liveTabs).toHaveCount(1);
+  });
+
+  test("a pin's × closes its page and drops the pin with it", async () => {
+    const sidebar = shell.getByTestId("sidebar-chrome");
+    const liveTabs = sidebar.locator('#sidebar-section-live [data-testid="human-tab"]');
+    const pin = sidebar.getByTestId("pinned-tab");
+    await expect(pin).toHaveCount(0);
+    // A second day tab beside the one the selection flow left — a Home tab of its own, the tab in use — pinned.
+    await expect(liveTabs).toHaveCount(1);
+    const kept = (await snapshot(shell)).tabs.map((tab) => tab.id);
+    expect(kept).toHaveLength(1);
+    await shell.evaluate(() => (window as unknown as { pistachio: PistachioApi }).pistachio.createTab("pistachio://demo/invoices?pin=close", { group: "loose" }));
+    await expect(liveTabs).toHaveCount(2);
+    await pick(shell, sidebar.locator('#sidebar-section-live [data-testid="human-tab"][aria-selected="true"]'), "Pin tab");
+    await expect(pin).toHaveCount(1);
+    await expect(pin).toHaveAttribute("data-live", "");
+    await expect(pin).toHaveAttribute("aria-selected", "true");
+    await expect(liveTabs).toHaveCount(1);
+    const pinsOnDisk = async (): Promise<number | null> => (await storedShelf(userData))?.entries.filter((entry) => entry.kind === "pin").length ?? null;
+    await expect.poll(pinsOnDisk).toBe(1);
+    // (Its page is the tab bound to it, one of two.)
+    expect((await snapshot(shell)).tabs.filter((tab) => tab.anchorId !== null)).toHaveLength(1);
+    expect((await snapshot(shell)).tabs).toHaveLength(2);
+
+    // The × on its row's hover, the direct control: the row goes, and so does its page — not back among the day's
+    // tabs, as Unpin beside it leaves it, nor kept dimmed, as the × left it until 2026-11-25.
+    await pin.hover();
+    const close = pin.getByRole("button", { name: /^Close and unpin / });
+    await expect(close).toBeVisible();
+    await atRest(app, shell, "07-pin-close.png");
+    await close.click();
+    await expect(pin).toHaveCount(0);
+    await expect(liveTabs).toHaveCount(1);
+    await expect.poll(async () => (await snapshot(shell)).tabs.map((tab) => tab.id)).toEqual(kept);
+    // And the pin is off the shelf on disk: nothing to come back dimmed at the next launch.
+    await expect.poll(pinsOnDisk).toBe(0);
   });
 });
 

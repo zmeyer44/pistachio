@@ -511,7 +511,8 @@ export type ShellShortcutAction =
   | "goToSpace5"
   | "goToSpace6"
   | "goToSpace7"
-  | "goToSpace8";
+  | "goToSpace8"
+  | "toggleNub";
 
 export type ShellShortcutsRecord = Record<ShellShortcutAction, string | null>;
 

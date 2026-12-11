@@ -35,6 +35,7 @@ function harness(options: { anchorLeavesOnSplit?: (anchorId: string, spaceId: st
     selectTab: async () => undefined,
     createTab: async () => "tab-1",
     navigate: async () => undefined,
+    closeTab: async () => undefined,
   };
   const controller = new SidebarController({
     store,
@@ -181,6 +182,11 @@ function spacesHarness(tabs: BrowserTabInfo[]) {
   };
   made.browser.placeDayTab = (tabId, place) => void calls.push(["placeDayTab", tabId, place]);
   made.browser.navigate = async (tabId, url) => void calls.push(["navigate", tabId, url]);
+  made.browser.closeTab = async (tabId) => {
+    calls.push(["closeTab", tabId]);
+    const at = tabs.findIndex((tab) => tab.id === tabId);
+    if (at >= 0) tabs.splice(at, 1);
+  };
   return { ...made, calls };
 }
 
@@ -306,6 +312,57 @@ describe("the shelf with spaces: an entry's page in a space stays its entry's (2
     await controller.run({ type: "deleteFolder", folderId: "folder", includePins: true });
     expect(tabs[0]!.linkedAnchorId).toBeUndefined();
     expect(calls.some(([name]) => name === "placeDayTab" || name === "createTab")).toBe(false);
+  });
+
+  it("closes a pin's page and drops the pin with it — its own page, or the one linked to it in a space; closed already, the pin alone", async () => {
+    const tabs = [tabInfo("own", null), tabInfo("in-space", null), tabInfo("other", null)];
+    const { controller, state, calls } = spacesHarness(tabs);
+    const pinned = async (url: string): Promise<string> => {
+      await controller.run({ type: "addFavorite", source: { url, title: url } });
+      await controller.run({ type: "favoriteToPin", favoriteId: state().favorites[0]!.id, folderId: null, index: 10_000 });
+      return state().entries.at(-1)!.id;
+    };
+    const a = await pinned("https://a.example/");
+    const b = await pinned("https://b.example/");
+    const c = await pinned("https://c.example/");
+    tabs[0]!.anchorId = a;
+    tabs[1]!.linkedAnchorId = b;
+    calls.length = 0;
+
+    await controller.run({ type: "closePin", pinId: a });
+    expect(calls).toEqual([["closeTab", "own"]]);
+    expect(state().entries.map((entry) => entry.id)).toEqual([b, c]);
+
+    await controller.run({ type: "closePin", pinId: b });
+    expect(calls.at(-1)).toEqual(["closeTab", "in-space"]);
+    expect(state().entries.map((entry) => entry.id)).toEqual([c]);
+
+    // No page open: nothing to close, and the pin goes — no tab opened for it, none touched.
+    calls.length = 0;
+    await controller.run({ type: "closePin", pinId: c });
+    expect(calls).toEqual([]);
+    expect(state().entries).toEqual([]);
+    expect(tabs.map((tab) => tab.id)).toEqual(["other"]);
+
+    // A pin that is not there is a no-op, never an error.
+    await controller.run({ type: "closePin", pinId: "gone" });
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps the pin of a page that asked to stay: a close that did not happen drops nothing", async () => {
+    const tabs = [tabInfo("draft", null)];
+    const { controller, browser, state, calls } = spacesHarness(tabs);
+    await controller.run({ type: "pinTab", tabId: "draft", folderId: null, index: 0 });
+    const pin = state().entries[0]!;
+    tabs[0]!.anchorId = pin.id;
+    // The page has unsaved changes, and the person chose to stay: the host's close settles with the tab still listed.
+    browser.closeTab = async (tabId) => void calls.push(["closeTab", tabId]);
+    calls.length = 0;
+
+    await controller.run({ type: "closePin", pinId: pin.id });
+    expect(calls).toEqual([["closeTab", "draft"]]);
+    expect(state().entries.map((entry) => entry.id)).toEqual([pin.id]);
+    expect(tabs[0]!.anchorId).toBe(pin.id);
   });
 
   it("on a host without spaces, nothing is linked: a link is not a page there", async () => {

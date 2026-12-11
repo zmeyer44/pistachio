@@ -66,6 +66,7 @@ import { deskAvailable, deskEngine, NEW_SPACE_EVENT, newSpace, openEntry, select
 import { groupPageOf } from "../lib/desk/store";
 import { sidebarOverlays, useSidebarColumn, useSidebarMode } from "../lib/sidebar-mode";
 import { DeskContextRow, DeskRowMark, deskTabEntries, hoverDeskRow } from "./desk/DeskSidebarControls";
+import { nativeApi, perfFlag } from "../api";
 import { useContextMenu, type MenuEntry } from "./ContextMenu";
 import { Favicon, TabMark } from "./Favicon";
 import { EntryTabCount } from "./EntryTabCount";
@@ -178,6 +179,14 @@ function phantomTab(
 
 /* --------------------------------- rows --------------------------------- */
 
+/** A row the pointer rests on for a moment is warmed as a press would warm it (perf switch switch-prewarm-hover). */
+let restTimer = 0;
+function warmOnRest(tabId: string | null): void {
+  window.clearTimeout(restTimer);
+  restTimer = 0;
+  if (tabId !== null) restTimer = window.setTimeout(() => nativeApi()?.prewarmTab?.(tabId), 60);
+}
+
 function TabRow({
   flipId,
   tab,
@@ -226,11 +235,22 @@ function TabRow({
           onActivate(e);
         }
       }}
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => {
+        // (The click comes 80–120ms after the press: main readies the page meanwhile. Perf switch switch-prewarm — off,
+        // it measured no gain, so nothing is sent.)
+        if (e.button === 0 && !tab.active && perfFlag("switch-prewarm", false)) nativeApi()?.prewarmTab?.(tab.id);
+        onPointerDown(e);
+      }}
       onContextMenu={onContextMenu}
       // A desk up, ⇧⌫ closes the tab whose row is under the pointer (DeskSidebarControls' hoverDeskRow).
-      onPointerEnter={() => hoverDeskRow(tab.id, true)}
-      onPointerLeave={() => hoverDeskRow(tab.id, false)}
+      onPointerEnter={() => {
+        hoverDeskRow(tab.id, true);
+        if (!tab.active && perfFlag("switch-prewarm-hover", false)) warmOnRest(tab.id);
+      }}
+      onPointerLeave={() => {
+        hoverDeskRow(tab.id, false);
+        warmOnRest(null);
+      }}
       onAuxClick={(e) => {
         if (e.button === 1) void closeTab(tab.id);
       }}
@@ -451,7 +471,10 @@ function RowButton({
  * active card when it is the active tab. Closed, it dims: the page is kept,
  * not loaded, and a click loads it again. A pin whose page has wandered
  * from the pinned address shows a "return" control on hover, saying the
- * pin is the ADDRESS, not the tab. Its page brought into a space (linked,
+ * pin is the ADDRESS, not the tab. Open, its × closes its page AND drops the
+ * pin (SidebarCommand `closePin`, since 2026-11-25; until then the pin stayed,
+ * dimmed): Unpin beside it keeps the page, a day tab, and ⌘W, a middle click
+ * or the menu's Close tab keep the pin. Its page brought into a space (linked,
  * since 2026-10-14) it is open THERE: not dimmed, a mark in that space's
  * colour at its end, and a click goes to it (main passes the desk there) —
  * and wandered there, it shows the "return" control all the same.
@@ -575,8 +598,8 @@ function PinRow({
             </RowButton>
             {pageTabId === null ? null : (
               <RowButton
-                label={`Close ${title}`}
-                onClick={() => void closeTab(pageTabId)}
+                label={`Close and unpin ${title}`}
+                onClick={() => void sidebarCommand({ type: "closePin", pinId: pin.id })}
               >
                 <X className="size-3" aria-hidden="true" />
               </RowButton>

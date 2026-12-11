@@ -17,6 +17,8 @@ export class SettingsStore {
   readonly #path: string;
   readonly #listeners = new Set<(settings: DesktopSettings) => void>();
   #current: DesktopSettings;
+  /** peek()'s frozen copy of #current, made on first read after a change. */
+  #frozen: Readonly<DesktopSettings> | null = null;
 
   constructor(userDataDir: string) {
     this.#path = join(userDataDir, "settings.json");
@@ -29,9 +31,20 @@ export class SettingsStore {
     return structuredClone(this.#current);
   }
 
+  /**
+   * The settings as they stand, NOT a copy, frozen: for the hot paths that only read a value or two — a layout, a
+   * keystroke, a find-state publish — where `get()`'s deep clone of the whole file was main's cost
+   * (docs/performance.md). Never kept past the call that reads it: an update replaces it.
+   */
+  peek(): Readonly<DesktopSettings> {
+    this.#frozen ??= deepFreeze(structuredClone(this.#current));
+    return this.#frozen;
+  }
+
   update(patch: unknown): DesktopSettings {
     const next = applySettingsPatch(this.#current, patch);
     this.#current = next;
+    this.#frozen = null;
     this.#write(next);
     for (const listener of this.#listeners) listener(structuredClone(next));
     return structuredClone(next);
@@ -73,4 +86,12 @@ export class SettingsStore {
       // userData dir should not break the settings page.
     }
   }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
 }

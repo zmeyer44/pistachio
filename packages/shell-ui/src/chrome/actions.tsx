@@ -73,6 +73,7 @@ import { chooseHome, chooseRailSpace } from "../components/space-rail/actions";
 import { MenuItem } from "../components/ui/menu";
 import { cn } from "../lib/cn";
 import { arrangeDesk, newSpaceByKey, shortcutSurface, splitAvailable } from "../lib/desk/open";
+import { useDeskStore } from "../lib/desk/store";
 import { openExtensionsPage } from "../lib/extensions/actions";
 import { focusLedge } from "../lib/extensions/ledge-focus";
 import { screenshotArea, screenshotView } from "../lib/screenshot";
@@ -635,6 +636,10 @@ export function runConfiguredShortcut(
     // The keyboard on the Ledge (docs/extensions.md §2): none on screen (the sidebar hidden, the web), the key is no one's.
     case "focusLedge":
       return focusLedge();
+    // The desk's nub into its corner and back (components/desk/DeskBar.tsx): the keyboard stays where it is.
+    case "toggleNub":
+      useDeskStore.getState().toggleNub();
+      return true;
   }
 }
 

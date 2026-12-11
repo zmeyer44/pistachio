@@ -35,6 +35,12 @@ export interface ShieldsDomFeatures {
 
 export const SHIELDS_FRAME_CHANNEL = "pistachio:shields-frame";
 export const SHIELDS_COSMETICS_CHANNEL = "pistachio:shields-cosmetics";
+/**
+ * Main to every frame of a protected page: what main would answer a frame
+ * made now is no longer what this document was answered (a setting or an
+ * exception changed), so it hands nothing down to the frames it makes.
+ */
+export const SHIELDS_STALE_CHANNEL = "pistachio:shields-stale";
 /** Caps on one report, so a page churning its DOM cannot flood main. */
 export const MAX_DOM_FEATURES = 2_000;
 

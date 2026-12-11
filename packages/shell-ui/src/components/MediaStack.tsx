@@ -986,13 +986,14 @@ export function MediaStack() {
   // coming down; the card keeps its slot and the view returns on close.
   const footerMenuOpen = useAppStore((state) => state.footerMenusOpen > 0);
   // Likewise anything that paints over the sidebar itself: the address bar's
-  // window-wide veil, the tab switcher, a context menu (it opens at the
+  // window-wide veil, the tab switcher, the shortcut sheet, a context menu (it opens at the
   // pointer, the sidebar's rows included), and the first-run wizard. A modal over the PAGE — settings, a Glance, a site's
   // permission prompt — leaves the sidebar alone, so the video plays on.
   const sidebarCovered = useAppStore(
     (state) =>
       state.overlay === "url" ||
       state.overlay === "tab-switcher" ||
+      state.overlay === "shortcut-sheet" ||
       state.overlay === "context-menu" ||
       state.onboardingOpen ||
       // The screenshot selector covers the whole window (lib/screenshot.ts).

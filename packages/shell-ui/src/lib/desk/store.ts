@@ -43,7 +43,7 @@ export interface DeskVariants {
   spring: DeskSpringFeel;
   /** A carried window: its still, free to lift and tilt — or its live page, flat. */
   motion: DeskMotion;
-  /** The key that grabs a window from anywhere on its page. */
+  /** The key that grabs a window from anywhere on its page: Shift and Option held together, unless chosen otherwise. */
   grab: DeskGrab;
   /** Smart: a window coming or going asks the layout model whether the others should move. By hand: they stay put. */
   layout: DeskLayoutFeel;
@@ -108,7 +108,7 @@ export const DESK_AXES: readonly [
     key: "grab",
     label: "Grab key",
     options: [
-      { id: "shift", label: "⇧ Shift", hint: "Hold Shift and drag anywhere on a page (Shift also snaps: let go of it to place freely)" },
+      { id: "shift-alt", label: "⇧⌥ Shift + Option", hint: "Hold Shift and Option and drag anywhere on a page (Shift also snaps: let go of it to place freely)" },
       { id: "alt", label: "⌥ Option", hint: "Hold Option and drag anywhere on a page" },
       { id: "meta", label: "⌘ Command", hint: "Hold Command and drag anywhere on a page" },
       { id: "off", label: "Off", hint: "Only the frame moves a window" },
@@ -140,7 +140,7 @@ export const DEFAULT_DESK_VARIANTS: DeskVariants = {
   physics: "glide",
   spring: "snappy",
   motion: "lifted",
-  grab: "shift",
+  grab: "shift-alt",
   layout: "smart",
   zoom: "fit",
   deceleration: GLIDE_DECELERATION.default,
@@ -222,6 +222,13 @@ interface DeskStore {
   /** A screenshot of the desk is being taken: the Bar steps out of the picture (lib/screenshot.ts). */
   capturing: boolean;
   setCapturing(capturing: boolean): void;
+  /**
+   * The Bar's nub tucked into the desk's corner (⌥Space, the `toggleNub` shortcut): out of the way of the page under
+   * it, until the same key brings it back. What it opens still comes out of it meanwhile (⌘I): it comes out of the
+   * corner with them, and goes back in after. Not kept between launches.
+   */
+  nubTucked: boolean;
+  toggleNub(): void;
   setVariant<K extends keyof DeskVariants>(key: K, value: DeskVariants[K]): void;
   cycleVariant(key: DeskAxisKey): void;
   save(groupId: string, desk: SavedDesk): void;
@@ -237,7 +244,10 @@ const MAX_SAVED_DESKS = 40;
  * 2026-10-12 the variants also had `chrome`, the frame around each page —
  * Title bar, Tab, Bare or Drawer — and a save its `version`, which read a
  * save from before the Drawer was the default as the Drawer: the Drawer is
- * every window's frame now, and a stored frame or version is ignored.)
+ * every window's frame now, and a stored frame or version is ignored. Until
+ * 2026-11-24 the grab key could be Shift alone, `shift`, and was by default:
+ * it is no choice any more, so a stored one reads as the default, Shift and
+ * Option — it too was written by every save, chosen or not.)
  */
 interface Persisted {
   variants: DeskVariants;
@@ -326,6 +336,8 @@ export const useDeskStore = create<DeskStore>((set, get) => ({
   saved: initial.saved,
   capturing: false,
   setCapturing: (capturing) => set({ capturing }),
+  nubTucked: false,
+  toggleNub: () => set({ nubTucked: !get().nubTucked }),
   setVariant: (key, value) => {
     const variants = { ...get().variants, [key]: value };
     set({ variants });

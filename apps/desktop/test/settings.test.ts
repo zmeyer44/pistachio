@@ -342,6 +342,23 @@ describe("provider keys from older builds", () => {
   });
 });
 
+describe("SettingsStore.peek", () => {
+  it("answers the settings without a copy per read, frozen, and a fresh one after an update", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pistachio-settings-peek-"));
+    const store = new SettingsStore(dir);
+    const first = store.peek();
+    expect(store.peek()).toBe(first);
+    expect(Object.isFrozen(first.appearance)).toBe(true);
+    expect(first).toEqual(store.get());
+    store.update({ layout: { sidebar: "hidden" } });
+    const second = store.peek();
+    expect(second).not.toBe(first);
+    expect(second.layout.sidebar).toBe("hidden");
+    expect(first.layout.sidebar).not.toBe("hidden");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("desktop icon preference", () => {
   it("defaults new and older profiles to white and rejects unknown styles", () => {
     expect(DEFAULT_SETTINGS.appearance.desktopIcon).toBe("white");
