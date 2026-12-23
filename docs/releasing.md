@@ -36,10 +36,59 @@ needs all of it.
 
 ## Release steps
 
-### 1. Bump the version
+### 1. Bump the version, and say what it brings
 
 Update `"version"` in `apps/desktop/package.json`. electron-builder names the
 artifacts from it (`Pistachio-<version>-arm64.dmg`).
+
+Write `apps/desktop/release-notes/<version>.md`: a sentence or so, in plain
+words, about what the person gets from this release, the way an App Store
+"What's New" reads. The update dialog shows it under the version:
+
+```md
+Tabs come back faster after a restart, and a download keeps going when its window is closed.
+```
+
+`dist:mac` hands the file to electron-builder, which writes it into
+`latest-mac.yml` as `releaseNotes`; installed apps read it from there when
+they check, so the text can still be changed after the build by editing that
+field in the feed. Only the first paragraph is shown, as plain text, up to
+240 characters (`updateSummary` in `packages/shell-contracts/src/updates.ts`).
+Without the file the build warns and the dialog says only how the update
+goes.
+
+#### The "What's new" page
+
+The sentence above is read off the feed *before* the update. What the release
+brings is told in full *after* it: the first launch on the new build raises a
+"What's new" page, once, and Settings → About keeps it. That page is in the
+build, so it can hold pictures and live components
+(`packages/shell-ui/src/whats-new/`):
+
+1. Make `releases/<version>/index.tsx`, default-exporting a `WhatsNewRelease`:
+   its `version` and a few features, each an `id`, a `title`, a `body` of a
+   sentence or two, and its `art`. Art is `picture(new URL("./shot.png",
+   import.meta.url).href, "what it shows", { dark })` for an image beside the
+   file (the stage is 26:15; 1040 × 600 is sharp on a retina screen), or
+   `scene(Component)` for a component drawn on `SceneCanvas`'s 520 × 300
+   board. `releases/0.0.60/` is the worked example of both.
+2. Add its line to `releases.ts`. A release with no line has no page, and its
+   update goes by quietly.
+
+The version in both places must be the one in `package.json`: the page goes
+up for releases newer than the build last seen and no newer than the one
+running. Someone who skipped releases is told the last three's features.
+
+To look at a page before the version is bumped, run as though it were:
+
+```sh
+PISTACHIO_WHATS_NEW=<version> pnpm dev
+```
+
+The page comes up on launch (once per profile; after that, Settings → About →
+See what's new). `packages/shell-ui/test/whats-new.test.ts` checks every
+release in the list loads and is complete; `e2e/tests/whats-new.spec.ts` runs
+the real thing.
 
 ### 2. Build, sign, notarize
 
@@ -68,7 +117,8 @@ Artifacts land in `apps/desktop/dist/`:
 - `Pistachio-<version>-arm64-mac.zip` + `.blockmap` — what installed apps
   update from (electron-updater downloads the zip, the blockmap makes that
   delta-sized)
-- `latest-mac.yml` — the release feed: version, file names, sha512 hashes
+- `latest-mac.yml` — the release feed: version, file names, sha512 hashes,
+  and the release's sentence (`releaseNotes`)
 - `mac-arm64/Pistachio.app`
 
 If signing fails partway with a `codesign` error on a random file, a previous
@@ -170,7 +220,8 @@ Deploying `apps/www` publishes the change.
 ### 6. Commit and tag
 
 ```sh
-git add apps/desktop/package.json apps/www/lib/release.ts
+git add apps/desktop/package.json apps/desktop/release-notes \
+  packages/shell-ui/src/whats-new apps/www/lib/release.ts
 git commit -m "Release <version>"
 git tag v<version>
 git push && git push --tags

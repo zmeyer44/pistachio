@@ -1,8 +1,8 @@
 /** Persistent Space metadata and active selection: `<userData>/spaces.json`. */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { readFileDurably, writeFileDurably } from "./durable-file";
 import {
   DEFAULT_SPACE,
   DEFAULT_SPACE_ID,
@@ -188,28 +188,27 @@ export class SpaceStore {
   }
 
   #read(): PersistedSpaces {
-    try {
-      const raw = JSON.parse(readFileSync(this.#path, "utf8")) as Record<string, unknown>;
-      const spaces = Array.isArray(raw["spaces"])
-        ? raw["spaces"].map(sanitizeSpaceInfo).filter((space): space is SpaceInfo => space !== null)
-        : [];
-      if (spaces.length === 0) throw new Error("empty Space file");
-      const active = typeof raw["activeSpaceId"] === "string" && spaces.some((space) => space.id === raw["activeSpaceId"])
-        ? raw["activeSpaceId"]
-        : spaces[0]?.id ?? DEFAULT_SPACE_ID;
-      return { version: 1, activeSpaceId: active, spaces };
-    } catch {
-      return { version: 1, activeSpaceId: DEFAULT_SPACE_ID, spaces: [structuredClone(DEFAULT_SPACE)] };
-    }
+    // (A file with no Profile in it is unreadable: there is always one. Read as none, only the default would be left —
+    // and the tab session, which keeps the Profiles there are, would drop every other Profile's tabs at its next save.)
+    return (
+      readFileDurably(this.#path, (value): PersistedSpaces => {
+        const raw = value as Record<string, unknown>;
+        const spaces = Array.isArray(raw["spaces"])
+          ? raw["spaces"].map(sanitizeSpaceInfo).filter((space): space is SpaceInfo => space !== null)
+          : [];
+        if (spaces.length === 0) throw new Error("empty Space file");
+        const active = typeof raw["activeSpaceId"] === "string" && spaces.some((space) => space.id === raw["activeSpaceId"])
+          ? raw["activeSpaceId"]
+          : spaces[0]?.id ?? DEFAULT_SPACE_ID;
+        return { version: 1, activeSpaceId: active, spaces };
+      }) ?? { version: 1, activeSpaceId: DEFAULT_SPACE_ID, spaces: [structuredClone(DEFAULT_SPACE)] }
+    );
   }
 
   #write(): void {
     try {
-      mkdirSync(dirname(this.#path), { recursive: true });
-      const tmp = `${this.#path}.tmp`;
       const value: PersistedSpaces = { version: 1, activeSpaceId: this.#activeSpaceId, spaces: this.#spaces };
-      writeFileSync(tmp, JSON.stringify(value, null, 2));
-      renameSync(tmp, this.#path);
+      writeFileDurably(this.#path, JSON.stringify(value, null, 2));
     } catch {
       // The in-memory model remains usable for this session.
     }

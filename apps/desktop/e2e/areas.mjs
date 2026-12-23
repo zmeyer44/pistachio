@@ -56,7 +56,8 @@ export const AREAS = [
       `${UI}/components/space-rail/**`,
       `${UI}/lib/{sidebar,sidebar-mode,sidebar-tree,tab-selection,chrome-tabs,chrome-status}.ts`,
       `${C}/{sidebar,sidebar-controller,chrome,page-context-menu}.ts`,
-      `${M}/{sidebar-store,pointer-zone-watch,page-context-menu}.ts`,
+      // (durable-file: what the sidebar's file, and the away spaces', are written and read back with.)
+      `${M}/{sidebar-store,pointer-zone-watch,page-context-menu,durable-file}.ts`,
       // Spaces that are away (docs/primitives.md §2; spaces-away.spec.ts): sent from a space's menu, listed on the rail's
       // Away tile (space-rail/AwayCard.tsx, above), kept and brought back by main.
       `${UI}/lib/{away-spaces,away-actions}.ts`,
@@ -72,12 +73,16 @@ export const AREAS = [
       `${UI}/lib/tab-switcher-grid.ts`,
       `${C}/{tab-switcher,tab-groups,tab-archive,tidy,tab-session,spaces,page-resume}.ts`,
       `${M}/{tab-tidy,tab-archive-store,tab-session-store,space-store,forced-focus,debugger-hold,warm-tab-view,tab-rest}.ts`,
+      // What the session, the archive and the Profiles are written and read back with.
+      `${M}/durable-file.ts`,
     ],
   },
   {
     tag: "@address",
     paths: [
       `${UI}/components/{UrlBar,address-palette,SearchProviderLogo,LocalTray}.tsx`,
+      // The address bar shows only once the pages beneath it are pictured (outlasting.spec.ts: over a page with no document).
+      `${M}/page-picture.ts`,
       `${UI}/lib/{destination,search-suggestions,intent-ranking,use-address-intent,use-field-preview,use-local-apps,local-tray,recents,settings-intents,action-intents,url,use-address-warmup}.ts`,
       `${C}/fuzzy.ts`,
       `${C}/{address-intent,search,url,page-link,local-apps}.ts`,
@@ -133,7 +138,7 @@ export const AREAS = [
   },
   {
     tag: "@glance",
-    paths: [`${UI}/components/{GlanceOverlay,ImagePreview}.tsx`, `${UI}/lib/glance.ts`, `${M}/glance-scope.ts`],
+    paths: [`${UI}/components/{GlanceOverlay,ImagePreview}.tsx`, `${UI}/lib/glance.ts`, `${M}/{glance-scope,page-picture}.ts`],
   },
   {
     tag: "@agent",
@@ -156,13 +161,14 @@ export const AREAS = [
     tag: "@settings",
     paths: [
       `${UI}/components/settings/**`,
-      `${UI}/components/update-prompt/**`,
+      `${UI}/components/{update-prompt,whats-new}/**`,
+      `${UI}/whats-new/**`,
       `${UI}/components/{UpdatePill,ShortcutSheet}.tsx`,
-      `${UI}/lib/{settings-fit,about-rows,account,account-link,brand-colors,update-prompt,shortcut-sheet}.ts`,
+      `${UI}/lib/{settings-fit,about-rows,account,account-link,brand-colors,update-prompt,whats-new,shortcut-sheet}.ts`,
       `${UI}/theme/**`,
       `${UI}/theme.css`,
-      `${C}/{settings,appearance,shortcuts,shortcut-sheet,updates,brand-colors}.ts`,
-      `${M}/{settings-store,update-service,desktop-icon,app-icon}.ts`,
+      `${C}/{settings,appearance,shortcuts,shortcut-sheet,updates,whats-new,brand-colors}.ts`,
+      `${M}/{settings-store,update-service,whats-new-service,desktop-icon,app-icon}.ts`,
       `${M}/account/**`,
     ],
   },
@@ -220,11 +226,11 @@ export const AREAS = [
   },
   {
     tag: "@screenshot",
-    paths: [`${UI}/components/ScreenshotOverlay.tsx`, `${UI}/lib/screenshot.ts`, `${C}/screenshot.ts`, `${M}/{screenshots,window-compose}.ts`],
+    paths: [`${UI}/components/ScreenshotOverlay.tsx`, `${UI}/lib/screenshot.ts`, `${C}/screenshot.ts`, `${M}/{screenshots,window-compose,page-picture}.ts`],
   },
   {
     tag: "@startup",
-    paths: [`${M}/{tab-session-store,session-gate,feature-handlers}.ts`],
+    paths: [`${M}/{tab-session-store,session-gate,feature-handlers,durable-file,page-picture}.ts`],
   },
   {
     // The web app, the site and the cloud: their specs boot the web stack

@@ -1,6 +1,8 @@
 /**
  * Checks the release feed (electron-builder's `latest-mac.yml` next to the
  * DMG on R2) and walks one update through available → downloading → ready.
+ * The feed also says, in a sentence, what the release brings (`updateSummary`);
+ * the offer carries it to the shell's dialog.
  *
  * Deliberately not automatic past the check: the download starts when the
  * person asks and the install when they choose to restart, so a browser full
@@ -23,6 +25,7 @@ import {
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_FIRST_CHECK_DELAY_MS,
   updatePrompt,
+  updateSummary,
   type UpdateSnooze,
   type UpdateSnoozeRecord,
   type UpdateState,
@@ -83,7 +86,7 @@ export class UpdateService {
     });
     autoUpdater.on("update-available", (info: UpdateInfo) => {
       this.#checkedAt = new Date().toISOString();
-      this.#offer(info.version, info.releaseDate ?? null);
+      this.#offer(info.version, info.releaseDate ?? null, updateSummary(info.releaseNotes, info.version));
       // Put off is put off: no system notification while the dialog waits.
       if (this.#state.status === "available" && this.#state.prompt.due) this.#notify(info.version);
     });
@@ -183,14 +186,14 @@ export class UpdateService {
     if (this.#state.status !== "available") return this.#state;
     this.#snooze = snoozeUpdate(this.#snooze, app.getVersion(), this.#state.version, choice, new Date());
     this.#writeSnooze(this.#snooze);
-    this.#offer(this.#state.version, this.#state.releaseDate);
+    this.#offer(this.#state.version, this.#state.releaseDate, this.#state.summary);
     return this.#state;
   }
 
   /** Publish the release on offer with whether its dialog is due now. */
-  #offer(version: string, releaseDate: string | null): void {
+  #offer(version: string, releaseDate: string | null, summary: string | null): void {
     const prompt = updatePrompt(this.#snooze, app.getVersion(), version, new Date());
-    this.#set({ status: "available", version, releaseDate, prompt });
+    this.#set({ status: "available", version, releaseDate, summary, prompt });
     if (this.#snoozeTimer !== null) clearTimeout(this.#snoozeTimer);
     this.#snoozeTimer = null;
     const until = prompt.due ? null : (this.#snooze?.until ?? null);
@@ -198,7 +201,7 @@ export class UpdateService {
     this.#snoozeTimer = setTimeout(() => {
       this.#snoozeTimer = null;
       const s = this.#state;
-      if (s.status === "available") this.#offer(s.version, s.releaseDate);
+      if (s.status === "available") this.#offer(s.version, s.releaseDate, s.summary);
     }, Math.max(0, Date.parse(until) - Date.now()));
     this.#snoozeTimer.unref();
   }

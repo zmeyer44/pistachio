@@ -148,6 +148,7 @@ import { newTerminalId, terminalUrl, terminalUrlId } from "@pistachio/shell-cont
 import { BRIEF_PAGE_URL } from "@pistachio/shell-contracts/reports";
 import { isShellPageUrl } from "@pistachio/shell-contracts/shell-pages";
 import { updateVersion, type UpdateSnooze, type UpdateState } from "@pistachio/shell-contracts/updates";
+import { whatsNewSeen, type WhatsNewState } from "@pistachio/shell-contracts/whats-new";
 import { nativeApi, shellApi } from "./api";
 
 /** The one raised shell surface at a time, including the chrome status card. */
@@ -185,7 +186,12 @@ export type Overlay =
    * A newer Pistachio, offered over the page until it is installed or put
    * off (components/update-prompt; lib/update-prompt.ts).
    */
-  | "update";
+  | "update"
+  /**
+   * What the release just restarted into brings, once after an update
+   * (components/whats-new; lib/whats-new.ts).
+   */
+  | "whats-new";
 
 /** The overlays that are a full-window page over the content hole (components/ContentArea.tsx). */
 export function isPageOverlay(overlay: Overlay): boolean {
@@ -444,6 +450,14 @@ export interface AppState {
    */
   updateRestartPending: boolean;
   /**
+   * Whether this run owes the person the news of an update (main's word;
+   * @pistachio/shell-contracts/whats-new). Null on a stream surface, which
+   * is never updated under anyone, and until main has answered.
+   */
+  whatsNew: WhatsNewState | null;
+  /** The releases the open "What's new" page tells of, newest first (versions in whats-new/releases.ts). */
+  whatsNewShowing: readonly string[];
+  /**
    * The account, the devices holding its keys, and the three planes that
    * only exist once this Mac is enrolled (docs/cloud-sync-design.md §10).
    * Every one of these is DEFAULT_* until main's first answer lands, and
@@ -475,6 +489,20 @@ export interface AppState {
   snoozeUpdate(choice: UpdateSnooze): void;
   /** Put the dialog down without an answer: a download keeps going, without the restart. */
   closeUpdatePrompt(): void;
+  /** Raise "What's new" on these releases (App.tsx does, once after an update; Settings → About, when asked). */
+  openWhatsNew(versions: readonly string[]): void;
+  /**
+   * "What's new" has drawn its news: told, and not offered again — however
+   * the page is put down after (closed, or another brought up in its place:
+   * ⌘, and ⌘L swap the overlay without asking it).
+   */
+  whatsNewShown(): void;
+  /**
+   * Put "What's new" down. One that never drew — its release would not load
+   * — is not raised again in this launch (the screen coming free would raise
+   * it at once, and again), and is still owed at the next.
+   */
+  closeWhatsNew(): void;
   openSettings(section?: SettingsSection): void;
   closeSettings(): void;
   openReminders(occurrenceId?: string): void;
@@ -1020,6 +1048,7 @@ async function load(set: SetState, get: () => AppState, first: boolean): Promise
     bookmarks,
     bookmarkToast,
     update,
+    whatsNew,
     account,
     devices,
     syncStatus,
@@ -1040,6 +1069,7 @@ async function load(set: SetState, get: () => AppState, first: boolean): Promise
     spare("getBookmarks", () => shellApi().getBookmarks(), { bookmarks: [] } as BookmarkSnapshot),
     spare("getBookmarkToast", () => shellApi().getBookmarkToast(), null as BookmarkToast | null),
     spare("getUpdateState", () => shellApi().getUpdateState(), { status: "idle", checkedAt: null } as UpdateState),
+    spare("getWhatsNew", async () => (await nativeApi()?.getWhatsNew()) ?? null, null as WhatsNewState | null),
     spare("getAccount", () => shellApi().getAccount(), DEFAULT_ACCOUNT),
     spare("listDevices", () => shellApi().listDevices(), [] as DeviceInfo[]),
     spare("getSyncStatus", () => shellApi().getSyncStatus(), DEFAULT_SYNC_STATUS),
@@ -1056,6 +1086,7 @@ async function load(set: SetState, get: () => AppState, first: boolean): Promise
     unavailable,
     failed,
     update,
+    whatsNew,
     account,
     devices,
     syncStatus,
@@ -1147,6 +1178,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   update: { status: "idle", checkedAt: null },
   updateDismissed: null,
   updateRestartPending: false,
+  whatsNew: null,
+  whatsNewShowing: [],
   account: DEFAULT_ACCOUNT,
   devices: [],
   syncStatus: DEFAULT_SYNC_STATUS,
@@ -1293,6 +1326,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   closeUpdatePrompt: () =>
     set((state) => ({ updateRestartPending: false, ...(state.overlay === "update" ? { overlay: "none" as const } : {}) })),
+  openWhatsNew: (versions) => {
+    if (versions.length > 0) set({ overlay: "whats-new", whatsNewShowing: versions, urlBarTabId: null, urlBarNew: false });
+  },
+  whatsNewShown: () => {
+    const { whatsNew } = useAppStore.getState();
+    if (whatsNew === null || !whatsNew.due) return;
+    nativeApi()?.markWhatsNewSeen();
+    // Told here at once, before main has written it down: the screen
+    // coming free would otherwise raise the page again.
+    set({ whatsNew: whatsNewSeen(whatsNew).state });
+  },
+  closeWhatsNew: () =>
+    set((state) => ({
+      whatsNewShowing: [],
+      ...(state.overlay === "whats-new" ? { overlay: "none" as const } : {}),
+      ...(state.whatsNew?.due === true ? { whatsNew: { ...state.whatsNew, due: false } } : {}),
+    })),
   // Opened without a section, Settings starts at its root rather than the
   // sub-page it was last closed on.
   openSettings: (section) =>

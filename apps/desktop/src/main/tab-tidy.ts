@@ -207,6 +207,10 @@ export class TabTidy<R> {
       const undo: UndoRecord<R> = { runId, spaceId, order: host.tabOrderOf(spaceId), archived: [], groups: [], createdGroupIds: [], joinedTabIds: [], favorites: [], broughtDown: [] };
       const drafts: ArchiveDraft[] = [];
       const wasEmpty = archive.isEmpty();
+      // What has been closed so far, filed: before the session is committed without it, and before anything here is
+      // waited on — the session saves itself meanwhile, and a tab closed is then in neither file until it is filed
+      // (TabArchiveStore.add, which writes at once).
+      const file = (): void => void archive.add(drafts.splice(0));
 
       for (const closed of host.archiveTabs(plan.archiveTabs)) {
         undo.archived.push({ tabId: closed.tabId, tab: closed.tab, group: null });
@@ -236,6 +240,7 @@ export class TabTidy<R> {
         if (group !== null) undo.createdGroupIds.push(group.id);
       }
       for (const join of plan.joins) undo.joinedTabIds.push(...host.addToTabGroup(join.groupId, join.tabIds, { byPerson: false }));
+      file();
       if (settings.resetFavorites) {
         const settle = trigger === "manual" ? 0 : FAVORITE_SETTLE_MS;
         // A favorite with a group of its own goes home too, the group first: to the archive whole when all of it has gone
@@ -253,11 +258,11 @@ export class TabTidy<R> {
           for (const tab of filed.tabs) undo.archived.push({ tabId: tab.tabId, tab: tab.tab, group: undo.groups.length - 1 });
           drafts.push({ kind: "group", spaceId, reason: "idle", runId, groupId: due.groupId, group: { title, color: "gray", origin: "manual" }, tabs: filed.tabs.map((tab) => tab.tab) });
         }
+        file();
         undo.favorites = await host.resetFavoriteTabs(spaceId, (anchorId) => this.#options.favoriteHome(spaceId, anchorId), now, settle);
       }
 
       host.commitTidy();
-      archive.add(drafts);
 
       summary.archivedTabs = undo.archived.length;
       summary.newGroups = undo.createdGroupIds.length;

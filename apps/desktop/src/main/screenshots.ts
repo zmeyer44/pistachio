@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, clipboard, nativeImage, screen, shell, type BrowserWindow, type NativeImage } from "electron";
 import type { ScreenshotBox, ScreenshotHold, ScreenshotRequest, ScreenshotResult } from "@pistachio/shell-contracts/screenshot";
+import { PAGE_PICTURE_PATIENT_MS, PICTURE_LATE, pictureOrLate } from "./page-picture";
 import { cropPixels, drawLayer, groundPixels, parseGround, type Pixels } from "./window-compose";
 
 export interface ScreenshotHost {
@@ -123,29 +124,37 @@ export class Screenshots {
       layers.map(async (layer) => {
         const part = intersect(layer.bounds, target);
         if (part === null) return null;
-        try {
-          const image = await layer.contents.capturePage({ x: part.x - layer.bounds.x, y: part.y - layer.bounds.y, width: part.width, height: part.height });
-          return image.isEmpty() ? null : { image, part, layer };
-        } catch {
-          // A view with no frame yet (capturePage throws until its compositor has one) shows nothing.
-          return null;
-        }
+        // A view with no frame to take (none yet, or a page with no document, which never answers) shows nothing.
+        const image = await pictureOrLate(layer.contents, {
+          rect: { x: part.x - layer.bounds.x, y: part.y - layer.bounds.y, width: part.width, height: part.height },
+          within: PAGE_PICTURE_PATIENT_MS,
+        });
+        return image === null ? null : { image, part, layer };
       }),
     );
-    const out = groundPixels(Math.round(target.width * scale), Math.round(target.height * scale), parseGround(ground));
+    const rgb = parseGround(ground);
+    const out = groundPixels(Math.round(target.width * scale), Math.round(target.height * scale), rgb);
     for (const shot of shots) {
       if (shot === null) continue;
       const { part, layer } = shot;
       const width = Math.round(part.width * scale);
       const height = Math.round(part.height * scale);
-      let image: NativeImage = shot.image;
-      const size = image.getSize();
-      // A view caught mid-resize hands back last frame's size: stretched to its box, as the compositor would.
-      if (Math.abs(size.width - width) > 1 || Math.abs(size.height - height) > 1) image = image.resize({ width, height, quality: "best" });
-      const { width: w, height: h } = image.getSize();
+      let pixels: Pixels;
+      if (shot.image === PICTURE_LATE) {
+        // A page that is showing something and did not say what in time is drawn blank, not left out: left out, the
+        // picture would show what the page covers — the sidebar and its tabs' titles under a video gone fullscreen.
+        pixels = groundPixels(width, height, rgb);
+      } else {
+        let image: NativeImage = shot.image;
+        const size = image.getSize();
+        // A view caught mid-resize hands back last frame's size: stretched to its box, as the compositor would.
+        if (Math.abs(size.width - width) > 1 || Math.abs(size.height - height) > 1) image = image.resize({ width, height, quality: "best" });
+        const { width: w, height: h } = image.getSize();
+        pixels = { data: clamped(image.toBitmap()), width: w, height: h };
+      }
       drawLayer(
         out,
-        { data: clamped(image.toBitmap()), width: w, height: h },
+        pixels,
         Math.round((part.x - target.x) * scale),
         Math.round((part.y - target.y) * scale),
         layer.radius > 0

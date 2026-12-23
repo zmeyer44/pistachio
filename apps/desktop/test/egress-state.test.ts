@@ -99,6 +99,27 @@ describe("the startup --disable-quic key", () => {
     writeFileSync(path, JSON.stringify({ version: 1, spaces: [{ id: "work", egressPolicy: "identity" }] }));
     expect(spacesFileHasIdentitySpace(path)).toBe(true);
   });
+
+  it("asks the backup when the file is one the store will set aside for it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pistachio-quic-"));
+    dirs.push(dir);
+    const path = join(dir, "spaces.json");
+    const identity = JSON.stringify({ version: 1, spaces: [{ id: "work", name: "Work", egressPolicy: "identity" }] });
+    const direct = JSON.stringify({ version: 1, spaces: [{ id: "work", name: "Work" }] });
+    writeFileSync(`${path}.bak`, identity);
+    // No file is no Profiles, whatever lies beside it.
+    expect(spacesFileHasIdentitySpace(path)).toBe(false);
+    for (const unreadable of ["{not json", "null", JSON.stringify({ version: 1, spaces: [] }), JSON.stringify({ version: 1, spaces: [7] })]) {
+      writeFileSync(path, unreadable);
+      expect(spacesFileHasIdentitySpace(path), unreadable).toBe(true);
+    }
+    // A file the store reads is the one asked: a Profile since switched to direct is direct.
+    writeFileSync(path, direct);
+    expect(spacesFileHasIdentitySpace(path)).toBe(false);
+    writeFileSync(`${path}.bak`, direct);
+    writeFileSync(path, "{not json");
+    expect(spacesFileHasIdentitySpace(path)).toBe(false);
+  });
 });
 
 describe("matchesProxyChallenge (the login predicate)", () => {

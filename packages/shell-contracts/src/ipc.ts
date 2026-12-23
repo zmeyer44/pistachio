@@ -90,6 +90,7 @@ import type {
 } from "./browser-controls.js";
 import type { SidebarCommand, SidebarState } from "./sidebar.js";
 import type { UpdateSnooze, UpdateState } from "./updates.js";
+import type { WhatsNewState } from "./whats-new.js";
 import type { ExtensionRequest, ExtensionResponse, ExtensionsSnapshot } from "./extensions.js";
 import type { AiPlanRequest, AiPlanResponse, AiPlansSnapshot } from "./ai-plans.js";
 import type {
@@ -1675,6 +1676,11 @@ export interface NativeSurfaceApi {
   installUpdate(): void;
   /** Put the update dialog off: for a day, or for the rest of this release. */
   snoozeUpdate(choice: UpdateSnooze): void;
+  // ── What's new (@pistachio/shell-contracts/whats-new) ───────────────────────────────────
+  /** The running build, and whether its news is owed: this run came up on a build newer than the one last seen. */
+  getWhatsNew(): Promise<WhatsNewState>;
+  /** The person has been through the news: it is not offered again for this build. */
+  markWhatsNewSeen(): void;
   // ── First-run onboarding (@pistachio/shell-contracts/onboarding) ───────────────────────
   /** The browsers on this Mac and their profiles, for the import step. */
   detectBrowsers(): Promise<InstalledBrowser[]>;
@@ -1817,6 +1823,8 @@ export const NATIVE_SURFACE_MEMBERS = {
   onUpdateState: "Electron auto-update progress; W12 declares updates unsupported.",
   installUpdate: "Quits and relaunches this installed Electron application.",
   snoozeUpdate: "Puts off the Electron auto-update dialog; W12 declares updates unsupported.",
+  getWhatsNew: "Reads which build's news this install has seen, from its profile; a stream surface is never updated under a person.",
+  markWhatsNewSeen: "Writes that record in this install's profile.",
   detectBrowsers: "Reads the browser profiles installed on this Mac (W12).",
   importBrowserProfiles: "Imports sessions from local browsers on this Mac (W12).",
   requestMicrophone: "Asks the OS for the microphone through a native permission dialog.",
@@ -2094,6 +2102,8 @@ export const IPC = {
   updateDownload: "pistachio:update-download",
   updateInstall: "pistachio:update-install",
   updateSnooze: "pistachio:update-snooze",
+  whatsNewGet: "pistachio:whats-new-get",
+  whatsNewSeen: "pistachio:whats-new-seen",
   browsersDetect: "pistachio:browsers-detect",
   browserImport: "pistachio:browser-import",
   microphoneRequest: "pistachio:microphone-request",

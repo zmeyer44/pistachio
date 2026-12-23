@@ -1,8 +1,8 @@
 /** Atomic, debounced persistence for the recoverable human tab graph. */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { EMPTY_TAB_SESSION, sanitizeTabSession, type DurableTabSession } from "@pistachio/shell-contracts/tab-session";
+import { join } from "node:path";
+import { EMPTY_TAB_SESSION, sanitizeTabSession, TAB_SESSION_VERSION, type DurableTabSession } from "@pistachio/shell-contracts/tab-session";
+import { readFileDurably, writeFileDurably } from "./durable-file";
 
 const WRITE_DELAY_MS = 120;
 
@@ -92,21 +92,22 @@ export class TabSessionStore {
   }
 
   #read(): DurableTabSession {
-    try {
-      const session = sanitizeTabSession(JSON.parse(readFileSync(this.#path, "utf8")), this.#validSpaceIds(), { files: true });
-      this.#existed = true;
-      return session;
-    } catch {
-      return structuredClone(EMPTY_TAB_SESSION);
-    }
+    // (A file that is not a session of this version, or has no Profiles' tabs to it, is unreadable, not empty:
+    // sanitizeTabSession would read it as no tabs at all, and the first save would make that so.)
+    const session = readFileDurably(this.#path, (value) => {
+      const root = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+      const spaces = root?.["spaces"];
+      if (root === null || root["version"] !== TAB_SESSION_VERSION || typeof spaces !== "object" || spaces === null || Array.isArray(spaces)) throw new Error("not a tab session");
+      return sanitizeTabSession(value, this.#validSpaceIds(), { files: true });
+    });
+    if (session === null) return structuredClone(EMPTY_TAB_SESSION);
+    this.#existed = true;
+    return session;
   }
 
   #write(): boolean {
     try {
-      mkdirSync(dirname(this.#path), { recursive: true });
-      const tmp = `${this.#path}.tmp`;
-      writeFileSync(tmp, JSON.stringify(this.#current, null, 2));
-      renameSync(tmp, this.#path);
+      writeFileDurably(this.#path, JSON.stringify(this.#current, null, 2));
       return true;
     } catch {
       // The in-memory graph remains authoritative for this process.

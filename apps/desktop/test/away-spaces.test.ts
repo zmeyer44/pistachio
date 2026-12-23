@@ -642,3 +642,18 @@ describe("a space on its way", () => {
     expect(away.movedSince("football", before)).toBe(true);
   });
 });
+
+describe("the away file gone bad", () => {
+  it("reads the save before when the file is an away file in name only", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const hollow of [{ version: 1 }, { version: 1, spaces: null }, { version: 99, spaces: [] }]) {
+      const { away, dir } = service({ spaces: { football: ["espn", "league"], trip: ["map"] } });
+      expect((await away.send("football", { by: person })).ok).toBe(true);
+      expect((await away.send("trip", { by: person })).ok).toBe(true);
+      // (sanitizeAwayFile reads each of these as no away spaces: read so, the backup would be passed by and then replaced.)
+      writeFileSync(join(dir, "away-spaces.json"), JSON.stringify(hollow));
+      expect(new AwayStore(dir).all().map((space) => space.id), JSON.stringify(hollow)).toEqual(["football"]);
+    }
+    warn.mockRestore();
+  });
+});

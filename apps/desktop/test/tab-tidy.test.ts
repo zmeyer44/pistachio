@@ -230,6 +230,22 @@ function tidyOver(
 }
 
 describe("TabTidy", () => {
+  it("files what it closes before the session is committed without it", async () => {
+    const host = new FakeHost([tab("Fresh", 1), tab("Stale", 20), tab("Older", 40)]);
+    const { tidy, archive } = tidyOver(host);
+    // (The archive writes what it is given at once — archive-restore.test.ts — so what is filed by now is on disk
+    // before the session's own save, a moment after the commit, can be.)
+    let filedAtCommit = -1;
+    const commit = host.commitTidy.bind(host);
+    host.commitTidy = () => {
+      filedAtCommit = archive.list("work").length;
+      commit();
+    };
+    await tidy.run("work", "manual");
+    expect(host.commits).toBe(1);
+    expect(filedAtCommit).toBe(2);
+  });
+
   it("archives idle tabs by the clock alone when there is no model", async () => {
     const host = new FakeHost([tab("Fresh", 1), tab("Stale", 20), tab("Older", 40)]);
     const { tidy, archive } = tidyOver(host);

@@ -15,7 +15,8 @@ import {
   type SpaceEgressConfig,
 } from "@pistachio/egress-policy";
 import type { SpaceEgressStatus } from "@pistachio/shell-contracts/ipc";
-import type { SpaceEgressPolicy } from "@pistachio/shell-contracts/spaces";
+import { sanitizeSpaceInfo, type SpaceEgressPolicy } from "@pistachio/shell-contracts/spaces";
+import { backupOf } from "../durable-file";
 
 export function buildSpaceEgressConfig(
   spaceId: string,
@@ -91,10 +92,40 @@ export function parsedSpacesHaveIdentitySpace(parsed: unknown): boolean {
  * Does any persisted Space browse via the identity IP? Decides the startup
  * `--disable-quic` switch, which must be appended before app ready — before
  * any store exists — so this reads the raw spaces.json synchronously.
+ *
+ * Read as the store will read it (space-store.ts, durable-file.ts): a file
+ * that is there and holds no Profile is one the store sets aside for its
+ * backup, so the Profiles that open are the backup's, and it is they that
+ * are asked about. (Asked of the file alone, a Profile brought back from the
+ * backup opened with QUIC on, and browsed direct.) Nothing is moved here.
  */
 export function spacesFileHasIdentitySpace(spacesPath: string): boolean {
+  let text: string;
   try {
-    return parsedSpacesHaveIdentitySpace(JSON.parse(readFileSync(spacesPath, "utf8")));
+    text = readFileSync(spacesPath, "utf8");
+  } catch (error) {
+    // No file is no Profiles, whatever lies beside it — as the store has it.
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? false : backupHasIdentitySpace(spacesPath);
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsedSpacesHaveIdentitySpace(parsed)) return true;
+    if (holdsProfile(parsed)) return false;
+  } catch {
+    // Not JSON: the backup's, below.
+  }
+  return backupHasIdentitySpace(spacesPath);
+}
+
+function holdsProfile(parsed: unknown): boolean {
+  if (typeof parsed !== "object" || parsed === null) return false;
+  const spaces = (parsed as { spaces?: unknown }).spaces;
+  return Array.isArray(spaces) && spaces.some((space: unknown) => sanitizeSpaceInfo(space) !== null);
+}
+
+function backupHasIdentitySpace(spacesPath: string): boolean {
+  try {
+    return parsedSpacesHaveIdentitySpace(JSON.parse(readFileSync(backupOf(spacesPath), "utf8")));
   } catch {
     return false;
   }

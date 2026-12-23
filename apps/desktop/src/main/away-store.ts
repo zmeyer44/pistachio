@@ -18,8 +18,8 @@
  * not lost.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileDurably, writeFileDurably } from "./durable-file";
+import { join } from "node:path";
 import { AWAY_FILE_VERSION, EMPTY_AWAY_FILE, sanitizeAwayFile, type AwayFile, type AwaySpace } from "@pistachio/shell-contracts/away";
 
 export class AwayStore {
@@ -106,22 +106,22 @@ export class AwayStore {
   }
 
   #read(): AwayFile {
-    try {
-      return sanitizeAwayFile(JSON.parse(readFileSync(this.#path, "utf8")));
-    } catch {
-      return structuredClone(EMPTY_AWAY_FILE);
-    }
+    return (
+      readFileDurably(this.#path, (value) => {
+        // (Not what sanitizeAwayFile reads as empty: a file of another shape is unreadable, and the save before is read.)
+        const root = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+        if (root === null || root["version"] !== AWAY_FILE_VERSION || !Array.isArray(root["spaces"])) throw new Error("not an away file");
+        return sanitizeAwayFile(value);
+      }) ?? structuredClone(EMPTY_AWAY_FILE)
+    );
   }
 
   /** The file as it will read back: the away spaces, and the copies kept for a session not yet on disk. */
   #write(file: AwayFile, kept: readonly AwaySpace[]): boolean {
     try {
-      mkdirSync(dirname(this.#path), { recursive: true });
-      const tmp = `${this.#path}.tmp`;
       // (Oldest first, as the list is: a kept copy read back at a restart is an away space like the others.)
       const spaces = kept.length === 0 ? file.spaces : [...kept, ...file.spaces].sort((a, b) => a.since - b.since);
-      writeFileSync(tmp, JSON.stringify({ ...file, spaces }, null, 2));
-      renameSync(tmp, this.#path);
+      writeFileDurably(this.#path, JSON.stringify({ ...file, spaces }, null, 2));
       return true;
     } catch {
       return false;

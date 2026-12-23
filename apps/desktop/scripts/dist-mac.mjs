@@ -6,8 +6,14 @@
  * Developer ID provisioning profile is embedded (launchd error 163). So the
  * passkey entitlements are only applied when a profile is present at
  * build/embedded.provisionprofile (or $PISTACHIO_PROVISIONING_PROFILE).
+ *
+ * The sentence the update dialog shows about this release is
+ * release-notes/<version>.md. electron-builder writes it into the release
+ * feed (latest-mac.yml, `releaseNotes`), which is where installed apps read
+ * it from. The file is named by its version so a release can never go out
+ * with the last one's sentence.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -30,6 +36,17 @@ if (withPasskeys) {
 } else {
   console.warn(
     "dist-mac: no provisioning profile at build/embedded.provisionprofile; building without Touch ID passkey support",
+  );
+}
+
+const { version } = JSON.parse(readFileSync(resolve(appDirectory, "package.json"), "utf8"));
+const notes = resolve(appDirectory, "release-notes", `${version}.md`);
+if (existsSync(notes) && readFileSync(notes, "utf8").trim() !== "") {
+  console.log(`dist-mac: the update dialog will say what release-notes/${version}.md says`);
+  args.push(`--config.releaseInfo.releaseNotesFile=${notes}`);
+} else {
+  console.warn(
+    `dist-mac: no release-notes/${version}.md; the update dialog will not say what ${version} brings`,
   );
 }
 

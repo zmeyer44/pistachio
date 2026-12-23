@@ -1,4 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { KeyboardInputEvent, WebContents, WebContentsView } from "electron";
@@ -236,6 +238,11 @@ test.describe.serial("Glance", { tag: ["@glance"] }, () => {
   test.describe.configure({ timeout: 45_000 });
   let app: ElectronApplication;
   let shell: Page;
+  /** A site whose links lead to no page: a file, an answer with nothing in it, a server that never answers, a port nothing loads from. */
+  let site: Server;
+  let siteUrl: string;
+  /** The file's answer, its first part sent and the rest held until a test lets it go. */
+  let heldFile: ServerResponse | null = null;
 
   /** The app starts on the home page; each test wants the demo page as its ONLY tab, no Glance up. */
   async function ownerAlone(): Promise<void> {
@@ -253,10 +260,36 @@ test.describe.serial("Glance", { tag: ["@glance"] }, () => {
       deskFeel: { zoom: "actual" },
     }));
     shell = await shellReady(app);
+    site = createServer((request, response) => {
+      const path = (request.url ?? "/").split("?")[0];
+      if (path === "/file") {
+        response.writeHead(200, { "content-type": "application/zip", "content-disposition": 'attachment; filename="glance-file.zip"' });
+        response.write("the first part, ");
+        heldFile = response;
+      } else if (path === "/nothing") {
+        response.writeHead(204).end();
+      } else if (path === "/waiting") {
+        // Never answered.
+      } else if (path === "/app") {
+        response.writeHead(302, { location: "zoomtest://zoom.test/join?confno=9" }).end();
+      } else {
+        response.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Files</title><body style="font: 16px system-ui; padding: 40px">
+          <p><a id="file" href="/file">A file</a></p>
+          <p><a id="nothing" href="/nothing">Nothing</a></p>
+          <p><a id="waiting" href="/waiting">A server that never answers</a></p>
+          <p><a id="unreachable" href="http://127.0.0.1:1/">A port nothing loads from</a></p>
+          <p><a id="app" href="/app">A link another app opens</a></p>
+        </body>`);
+      }
+    });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    siteUrl = `http://127.0.0.1:${String((site.address() as AddressInfo).port)}/`;
   });
 
   test.afterAll(async () => {
     await app?.close();
+    site?.closeAllConnections();
+    await new Promise<void>((resolve) => (site === undefined ? resolve() : site.close(() => resolve())));
   });
 
   test("Glance previews a link, dismisses, is taken in filling the desk, and as a tile beside its window", { tag: ["@smoke"] }, async () => {
@@ -1002,6 +1035,107 @@ test.describe.serial("Glance", { tag: ["@glance"] }, () => {
     await choose(ownerId);
     await expect.poll(async () => (await shownViews(app)).map(({ url }) => url)).toEqual([OWNER_URL]);
     await expect(shell.getByTestId("glance-overlay")).toHaveCount(0);
+  });
+
+  // A Glance on an address that turns out to be no page. (Until 2026-12-22 each of these left an empty card up, and the
+  // first three could not be closed: main waited on the last frame of a page that had none, and the shell on main.)
+  /** The site's page as the window's only tab, up, no Glance over it. */
+  async function siteAlone(): Promise<Page> {
+    await openAlone(shell, siteUrl);
+    await expect.poll(async () => (await shownViews(app)).map(({ url }) => url)).toEqual([siteUrl]);
+    await expect(shell.getByTestId("glance-overlay")).toHaveCount(0);
+    return pageAt(app, siteUrl);
+  }
+
+  /** The Glance is gone and so is its page: the site's page is the only one, and up. */
+  async function expectSiteAlone(): Promise<void> {
+    await expect(shell.getByTestId("glance-overlay")).toHaveCount(0);
+    await expect.poll(async () => (await tabViews(app)).map(({ url, visible }) => ({ url, visible }))).toEqual([{ url: siteUrl, visible: true }]);
+    expect(await shell.evaluate(() => (window as unknown as { pistachio: PistachioApi }).pistachio.getGlance())).toBeNull();
+  }
+
+  test("a Glance on an address that is a file closes itself, and the download goes on", async () => {
+    const owner = await siteAlone();
+    const savePath = test.info().outputPath("glance-file.zip");
+    await mkdir(dirname(savePath), { recursive: true });
+    await app.evaluate(({ webContents }, { url, savePath }) => {
+      webContents.getAllWebContents().find((contents) => contents.getURL() === url)!.session.once("will-download", (_event, item) => item.setSavePath(savePath));
+    }, { url: siteUrl, savePath });
+    const file = () =>
+      shell.evaluate(async () => {
+        const downloads = await (window as unknown as { pistachio: PistachioApi }).pistachio.getDownloads();
+        const download = downloads.find(({ fileName }) => fileName === "glance-file.zip");
+        return download === undefined ? null : { state: download.state, tabId: download.tabId };
+      });
+    heldFile = null;
+    await owner.locator("#file").click({ modifiers: ["Alt"] });
+
+    // The download is the Glance's own (no tab's), and still coming as the Glance goes: the card, then its page.
+    await expect.poll(async () => (await file())?.state ?? null).toBe("progress");
+    expect((await shellSnapshot(shell)).tabs.map(({ id }) => id)).not.toContain((await file())!.tabId);
+    await expectSiteAlone();
+    expect((await file())!.state).toBe("progress");
+
+    // The rest of the file comes with no page left that asked for it.
+    await expect.poll(() => heldFile !== null).toBe(true);
+    heldFile!.end("and the rest");
+    await expect.poll(async () => (await file())?.state ?? null).toBe("completed");
+    expect(await readFile(savePath, "utf8")).toBe("the first part, and the rest");
+  });
+
+  test("a Glance on an address answered with nothing closes itself; one still waiting on its server stays, and closes when asked", async () => {
+    const owner = await siteAlone();
+    const overlay = shell.getByTestId("glance-overlay");
+    await owner.locator("#nothing").click({ modifiers: ["Alt"] });
+    await expect(overlay).toBeVisible();
+    await expectSiteAlone();
+
+    await owner.locator("#waiting").click({ modifiers: ["Alt"] });
+    await expect(overlay).toBeVisible();
+    await expect(shell.getByTestId("glance-promote")).toBeEnabled();
+    // Still loading, it is not taken for an address with nothing to show (the wait for that is what is tested).
+    await shell.waitForTimeout(1_500);
+    expect((await shell.evaluate(() => (window as unknown as { pistachio: PistachioApi }).pistachio.getGlance()))?.tab.loading).toBe(true);
+    await shell.getByTestId("glance-close").click();
+    await expectSiteAlone();
+  });
+
+  test("a Glance whose load failed says so, and closes when asked", async () => {
+    const owner = await siteAlone();
+    await owner.locator("#unreachable").click({ modifiers: ["Alt"] });
+    await expect(shell.getByTestId("glance-overlay")).toBeVisible();
+    await expect
+      .poll(async () => {
+        const preview = (await shownViews(app)).find(({ url }) => url !== siteUrl);
+        if (preview === undefined) return null;
+        return app.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript(`document.getElementById("retry") !== null && document.body.innerText`) as Promise<string | false>, preview.id);
+      })
+      .toContain("http://127.0.0.1:1/");
+    await shell.getByTestId("glance-close").click();
+    await expectSiteAlone();
+  });
+
+  // An address that leads to another app leaves the Glance no page either, but it has a question open: closing it
+  // would answer no for the person. It waits for their answer, and goes once it has it.
+  test("a Glance on a link another app opens waits for the answer before it closes itself", async () => {
+    const owner = await siteAlone();
+    // No app answers the link for real: the system's word that one does is stubbed, and the answer given is no (at the
+    // end of a redirect a yes is itself the launch, Chromium's own).
+    await app.evaluate(({ app: electronApp }) => {
+      electronApp.getApplicationNameForProtocol = (url: string) => (url.startsWith("zoomtest:") ? "Zoom Test.app" : "");
+    });
+    const overlay = shell.getByTestId("glance-overlay");
+    const prompt = shell.getByTestId("permission-prompt");
+    await owner.locator("#app").click({ modifiers: ["Alt"] });
+    await expect(overlay).toBeVisible();
+    await expect(prompt).toBeVisible();
+    // Unanswered past the wait for a page, the question is still up, over the Glance (the wait is what is tested).
+    await shell.waitForTimeout(1_500);
+    await expect(prompt).toBeVisible();
+    await expect(overlay).toBeVisible();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
+    await expect(prompt).toHaveCount(0);
+    await expectSiteAlone();
   });
 });
 

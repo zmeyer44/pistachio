@@ -55,6 +55,7 @@ import type { ScreenshotReplies, ScreenshotRequest } from "@pistachio/shell-cont
 import type { LocalApp } from "@pistachio/shell-contracts/local-apps";
 import type { DesktopSettings, SettingsPatch } from "@pistachio/shell-contracts/settings";
 import type { UpdateState } from "@pistachio/shell-contracts/updates";
+import type { WhatsNewState } from "@pistachio/shell-contracts/whats-new";
 import type {
   DragCursor,
   DragSample,
@@ -812,6 +813,8 @@ const api: PistachioApi = {
     ipcRenderer.invoke(IPC.updateDownload) as Promise<UpdateState>,
   installUpdate: () => ipcRenderer.send(IPC.updateInstall),
   snoozeUpdate: (choice) => ipcRenderer.send(IPC.updateSnooze, choice),
+  getWhatsNew: () => ipcRenderer.invoke(IPC.whatsNewGet) as Promise<WhatsNewState>,
+  markWhatsNewSeen: () => ipcRenderer.send(IPC.whatsNewSeen),
   detectBrowsers: () =>
     ipcRenderer.invoke(IPC.browsersDetect) as Promise<InstalledBrowser[]>,
   importBrowserProfiles: (requests: BrowserImportRequest[]) =>

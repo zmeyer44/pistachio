@@ -11,8 +11,8 @@
  * `flush()` writes whatever is pending before the process quits.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileDurably, writeFileDurably } from "./durable-file";
+import { join } from "node:path";
 import { DEFAULT_SIDEBAR_STATE, sanitizeSidebarState, type SidebarState } from "@pistachio/shell-contracts/sidebar";
 import { DEFAULT_SPACE_ID } from "@pistachio/shell-contracts/spaces";
 
@@ -109,21 +109,22 @@ export class SidebarStore {
   }
 
   #read(): Record<string, SidebarState> {
-    try {
-      const raw = JSON.parse(readFileSync(this.#path, "utf8")) as Record<string, unknown>;
-      if (raw["version"] === 1 && typeof raw["spaces"] === "object" && raw["spaces"] !== null) {
-        const spaces: Record<string, SidebarState> = {};
-        for (const [spaceId, state] of Object.entries(raw["spaces"] as Record<string, unknown>)) {
-          spaces[spaceId] = sanitizeSidebarState(state);
+    return (
+      readFileDurably(this.#path, (value): Record<string, SidebarState> => {
+        if (typeof value !== "object" || value === null) throw new Error("not a sidebar file");
+        const raw = value as Record<string, unknown>;
+        if (raw["version"] === 1 && typeof raw["spaces"] === "object" && raw["spaces"] !== null) {
+          const spaces: Record<string, SidebarState> = {};
+          for (const [spaceId, state] of Object.entries(raw["spaces"] as Record<string, unknown>)) {
+            spaces[spaceId] = sanitizeSidebarState(state);
+          }
+          return spaces;
         }
-        return spaces;
-      }
-      // The pre-Spaces file was a bare SidebarState. Adopt it as the default
-      // Space instead of making a person's pins appear to vanish.
-      return { [DEFAULT_SPACE_ID]: sanitizeSidebarState(raw) };
-    } catch {
-      return {};
-    }
+        // The pre-Spaces file was a bare SidebarState. Adopt it as the default
+        // Space instead of making a person's pins appear to vanish.
+        return { [DEFAULT_SPACE_ID]: sanitizeSidebarState(raw) };
+      }) ?? {}
+    );
   }
 
   #scheduleWrite(): void {
@@ -142,11 +143,8 @@ export class SidebarStore {
       this.#timer = null;
     }
     try {
-      mkdirSync(dirname(this.#path), { recursive: true });
-      const tmp = `${this.#path}.tmp`;
       const value: PersistedSidebars = { version: 1, spaces: this.#current };
-      writeFileSync(tmp, JSON.stringify(value, null, 2));
-      renameSync(tmp, this.#path);
+      writeFileDurably(this.#path, JSON.stringify(value, null, 2));
     } catch {
       // The in-memory shelf still holds for this session.
     }

@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import type { AppInfo } from "@pistachio/shell-contracts/ipc";
 import { aboutRowsFor } from "../../../lib/about-rows";
+import { latestVersion } from "../../../lib/whats-new";
 import { copyFor } from "../../../lib/surface-copy";
 import { useAppStore } from "../../../store";
 import { useSurface } from "../../../surface";
@@ -44,6 +45,9 @@ export function AboutPage() {
   const resetSettings = useAppStore((s) => s.resetSettings);
   const openOnboarding = useAppStore((s) => s.openOnboarding);
   const closeSettings = useAppStore((s) => s.closeSettings);
+  // The newest release with a "What's new" page that this build has, if any (lib/whats-new.ts).
+  const whatsNew = useAppStore((s) => latestVersion(s.whatsNew));
+  const openWhatsNew = useAppStore((s) => s.openWhatsNew);
   const surface = useSurface().kind;
   const copy = copyFor(surface).about;
   // Which rows this shell can honestly show, and what they say
@@ -71,6 +75,16 @@ export function AboutPage() {
       </Group>
 
       <UpdatesGroup />
+
+      {whatsNew === null ? null : (
+        <Group title="What’s new">
+          <Row label={`In Pistachio ${whatsNew}`} note="What the release brought, as it was shown after the update.">
+            <Button variant="secondary" size="sm" data-testid="whats-new-open" onClick={() => openWhatsNew([whatsNew])}>
+              See what’s new
+            </Button>
+          </Row>
+        </Group>
+      )}
 
       <Group
         title="Welcome tour"

@@ -51,6 +51,7 @@ const PermissionPromptDialog = lazy(() =>
 const SpaceForkDialog = lazy(() => import("./SpaceForkDialog").then((m) => ({ default: m.SpaceForkDialog })));
 const ApprovalSheet = lazy(() => import("./extensions/ApprovalSheet").then((m) => ({ default: m.ApprovalSheet })));
 const UpdatePrompt = lazy(() => import("./update-prompt/UpdatePrompt").then((m) => ({ default: m.UpdatePrompt })));
+const WhatsNew = lazy(() => import("./whats-new/WhatsNew").then((m) => ({ default: m.WhatsNew })));
 const ImagePreview = lazy(() => import("./ImagePreview").then((m) => ({ default: m.ImagePreview })));
 const LiveViewPage = lazy(() => import("./LiveViewPage").then((m) => ({ default: m.LiveViewPage })));
 // The notes pages carry the whole editor — TipTap, its ProseMirror plugins,
@@ -79,6 +80,7 @@ export function ContentArea() {
   const spaceForkOpen = useAppStore((state) => state.overlay === "space-fork");
   const extensionSheetOpen = useAppStore((state) => state.overlay === "extension-sheet");
   const updatePromptOpen = useAppStore((state) => state.overlay === "update");
+  const whatsNewOpen = useAppStore((state) => state.overlay === "whats-new");
   const imagePreviewOpen = useAppStore((state) => state.overlay === "image-preview");
   const liveViewOpen = useAppStore((state) => state.overlay === "liveView");
   const consoleWidth = useAppStore((state) => state.consoleWidth);
@@ -113,6 +115,7 @@ export function ContentArea() {
       {/* An extension's approval sheet (docs/extensions.md §2): over the pages and any extension's panel, never under. */}
       {extensionSheetOpen ? <SurfacePage overGlance><ApprovalSheet /></SurfacePage> : null}
       {updatePromptOpen ? <SurfacePage><UpdatePrompt /></SurfacePage> : null}
+      {whatsNewOpen ? <SurfacePage><WhatsNew /></SurfacePage> : null}
       {imagePreviewOpen ? <SurfacePage><ImagePreview /></SurfacePage> : null}
       {/* A run in the cloud browser, watched here: the same hole the settings
           page fills, since the tab views must be down for either to be seen. */}

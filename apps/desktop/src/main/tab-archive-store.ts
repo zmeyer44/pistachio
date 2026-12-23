@@ -6,13 +6,14 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileDurably, writeFileDurably } from "./durable-file";
+import { join } from "node:path";
 import {
   EMPTY_TAB_ARCHIVE,
   MAX_ARCHIVE_ENTRIES,
   pruneArchive,
   sanitizeTabArchive,
+  TAB_ARCHIVE_VERSION,
   type ArchiveEntry,
   type ArchivedTab,
   type ArchiveReason,
@@ -36,6 +37,15 @@ export class TabArchiveStore {
   readonly #retentionDays: () => number;
   readonly #now: () => number;
   #current: TabArchiveFile;
+  /**
+   * Entries taken out to be opened again, as they were when taken: in the
+   * file still until it is next written at its own time, a moment after the
+   * session they went back into. A save that cannot wait (`add`) writes them
+   * with the rest. (It used to write the archive as it stood: restore a tab,
+   * close a space within the session's tenth of a second, and the tab was in
+   * neither file until the session's save landed.)
+   */
+  #leaving: ArchiveEntry[] = [];
   #timer: NodeJS.Timeout | null = null;
 
   constructor(userDataDir: string, retentionDays: () => number, now: () => number = Date.now) {
@@ -60,22 +70,46 @@ export class TabArchiveStore {
     return this.#current.entries.length === 0;
   }
 
+  /**
+   * File what the session is letting go of. Written at once, not a moment
+   * later with the rest: what is filed here is closed in the session, whose
+   * own save follows by a tenth of a second, and from then until this file
+   * is written the tabs are in neither — a crash there, and they are gone.
+   * (Until 2026-12-22 this waited its 150 ms, the session's save 120: every
+   * Tidy run and every closed space passed through that gap.) A crash the
+   * other side of it leaves the tabs in both, which loses nothing.
+   */
   add(drafts: readonly ArchiveDraft[]): ArchiveEntry[] {
     if (drafts.length === 0) return [];
     const archivedAt = this.#now();
     const entries = drafts.map((draft): ArchiveEntry => ({ ...draft, id: randomUUID(), archivedAt }));
     this.#current = { ...this.#current, entries: [...entries, ...this.#current.entries].slice(0, MAX_ARCHIVE_ENTRIES) };
     this.#prune();
-    this.#schedule();
+    this.#write({ early: true });
     return entries;
   }
 
+  /** Take an entry out to open it again (./archive-restore). What a person wants gone is `discard`ed. */
   remove(entryId: string): ArchiveEntry | null {
     const entry = this.get(entryId);
     if (entry === null) return null;
+    this.#leave([entry]);
     this.#current = { ...this.#current, entries: this.#current.entries.filter((candidate) => candidate.id !== entryId) };
     this.#schedule();
     return entry;
+  }
+
+  /**
+   * Remove an entry for good, as its row's Remove asks. Written at once and
+   * with no copy kept (durable-file's `forget`): nothing on disk brings it
+   * back.
+   */
+  discard(entryId: string): boolean {
+    if (this.get(entryId) === null) return false;
+    this.#current = { ...this.#current, entries: this.#current.entries.filter((candidate) => candidate.id !== entryId) };
+    this.#leaving = this.#leaving.filter((candidate) => candidate.id !== entryId);
+    this.#write({ early: true, forget: true });
+    return true;
   }
 
   /**
@@ -92,6 +126,7 @@ export class TabArchiveStore {
     const tab = entry.tabs[tabIndex];
     if (tab === undefined) return null;
     const tabs = entry.tabs.filter((_, index) => index !== tabIndex);
+    this.#leave([entry]);
     this.#current = {
       ...this.#current,
       entries: this.#current.entries.flatMap((candidate) =>
@@ -106,14 +141,17 @@ export class TabArchiveStore {
   takeRun(runId: string): ArchiveEntry[] {
     const taken = this.#current.entries.filter((entry) => entry.runId === runId);
     if (taken.length === 0) return [];
+    this.#leave(taken);
     this.#current = { ...this.#current, entries: this.#current.entries.filter((entry) => entry.runId !== runId) };
     this.#schedule();
     return taken;
   }
 
+  /** Forget a Profile's archive ("This cannot be undone"): written at once, and with no copy kept, as `discard` is. */
   clear(spaceId: string): void {
     this.#current = { ...this.#current, entries: this.#current.entries.filter((entry) => entry.spaceId !== spaceId) };
-    this.#schedule();
+    this.#leaving = this.#leaving.filter((entry) => entry.spaceId !== spaceId);
+    this.#write({ early: true, forget: true });
   }
 
   /** Flush pending state during a clean quit; the temp+rename also protects crash reads. */
@@ -131,6 +169,12 @@ export class TabArchiveStore {
     this.#schedule();
   }
 
+  /** These, as they are now, stay in the file until its own save (the first taking of an entry is the one kept: it is the whole of it). */
+  #leave(entries: readonly ArchiveEntry[]): void {
+    const held = new Set(this.#leaving.map((entry) => entry.id));
+    this.#leaving = [...this.#leaving, ...entries.filter((entry) => !held.has(entry.id))];
+  }
+
   #schedule(): void {
     if (this.#timer !== null) return;
     this.#timer = setTimeout(() => {
@@ -141,20 +185,28 @@ export class TabArchiveStore {
   }
 
   #read(): TabArchiveFile {
-    try {
-      // (This device's own archive: its tabs of local files kept, as the session's are — TabSessionStore.)
-      return sanitizeTabArchive(JSON.parse(readFileSync(this.#path, "utf8")), { files: true });
-    } catch {
-      return structuredClone(EMPTY_TAB_ARCHIVE);
-    }
+    // (This device's own archive: its tabs of local files kept, as the session's are — TabSessionStore.)
+    return (
+      readFileDurably(this.#path, (value) => {
+        const root = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+        if (root === null || root["version"] !== TAB_ARCHIVE_VERSION || !Array.isArray(root["entries"])) throw new Error("not a tab archive");
+        return sanitizeTabArchive(value, { files: true });
+      }) ?? structuredClone(EMPTY_TAB_ARCHIVE)
+    );
   }
 
-  #write(): void {
+  /**
+   * `early`: ahead of the file's own save, which still comes — what is
+   * `#leaving` is written too, as it was. Otherwise this is that save, and
+   * they have left. `forget`: no copy of the file as it was is kept.
+   */
+  #write(options: { early?: boolean; forget?: boolean } = {}): void {
+    if (options.early !== true) this.#leaving = [];
+    const leaving = new Set(this.#leaving.map((entry) => entry.id));
+    const file: TabArchiveFile =
+      leaving.size === 0 ? this.#current : { ...this.#current, entries: [...this.#leaving, ...this.#current.entries.filter((entry) => !leaving.has(entry.id))] };
     try {
-      mkdirSync(dirname(this.#path), { recursive: true });
-      const tmp = `${this.#path}.tmp`;
-      writeFileSync(tmp, JSON.stringify(this.#current, null, 2));
-      renameSync(tmp, this.#path);
+      writeFileDurably(this.#path, JSON.stringify(file, null, 2), options.forget === true ? { forget: true } : {});
     } catch {
       // The in-memory archive remains authoritative for this process.
     }

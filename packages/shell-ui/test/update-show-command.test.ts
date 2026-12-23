@@ -5,7 +5,7 @@ import { setShellApi, type ShellApiBridge } from "../src/api";
 import { runShellCommand } from "../src/chrome/shell-host";
 import { useAppStore } from "../src/store";
 
-const due: UpdateState = { status: "available", version: "0.0.31", releaseDate: null, prompt: { due: true, snoozes: 0 } };
+const due: UpdateState = { status: "available", version: "0.0.31", releaseDate: null, summary: null, prompt: { due: true, snoozes: 0 } };
 
 /** The update's notification clicked: main asks for the update's controls (`showUpdate`). */
 describe("showUpdate", () => {

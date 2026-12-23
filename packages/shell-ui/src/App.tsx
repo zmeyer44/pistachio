@@ -10,6 +10,7 @@ import { ScreenshotOverlay } from "./components/ScreenshotOverlay";
 import { startExtensions } from "./lib/extensions/use-extensions";
 import { startAiPlans } from "./lib/ai-plans/use-ai-plans";
 import { updatePromptWaiting } from "./lib/update-prompt";
+import { owedVersions, whatsNewWaiting } from "./lib/whats-new";
 import { useAppStore } from "./store";
 
 const DownloadsList = lazy(() => import("./components/DownloadsPopover").then((m) => ({ default: m.DownloadsPopover })));
@@ -108,6 +109,24 @@ export function App() {
     state.setConsoleOpen(true);
   }, [paused]);
 
+  // The first run after an update tells what it brought, once, as soon as
+  // the screen is free (lib/whats-new.ts).
+  const whatsNewWaits = useAppStore(
+    (state) =>
+      state.snapshot !== null &&
+      whatsNewWaiting({
+        whatsNew: state.whatsNew,
+        overlay: state.overlay,
+        onboardingOpen: state.onboardingOpen,
+        glanceOpen: state.glance !== null,
+      }),
+  );
+  useEffect(() => {
+    if (!whatsNewWaits) return;
+    const state = useAppStore.getState();
+    if (state.whatsNew !== null) state.openWhatsNew(owedVersions(state.whatsNew));
+  }, [whatsNewWaits]);
+
   // A newer Pistachio nobody has put off is offered over the page, as soon
   // as the screen is free (lib/update-prompt.ts) — on the desk too, since
   // 2026-10-09: it is a page over the surface, as Settings is.
@@ -121,9 +140,11 @@ export function App() {
         glanceOpen: state.glance !== null,
       }),
   );
+  // (After the news of the build that is running: both wait on a free
+  // screen, and what is new comes before what is next.)
   useEffect(() => {
-    if (updateWaiting) useAppStore.getState().openUpdatePrompt();
-  }, [updateWaiting]);
+    if (updateWaiting && !whatsNewWaits) useAppStore.getState().openUpdatePrompt();
+  }, [updateWaiting, whatsNewWaits]);
 
   return (
     <ShellHostProvider>

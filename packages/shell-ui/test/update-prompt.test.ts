@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { UpdateState } from "@pistachio/shell-contracts/updates";
 import { updatePromptShows, updatePromptWaiting } from "../src/lib/update-prompt";
 
-const due: UpdateState = { status: "available", version: "0.0.31", releaseDate: null, prompt: { due: true, snoozes: 0 } };
+const due: UpdateState = { status: "available", version: "0.0.31", releaseDate: null, summary: null, prompt: { due: true, snoozes: 0 } };
 const free = { update: due, overlay: "none" as const, onboardingOpen: false, glanceOpen: false };
 
 describe("update prompt", () => {

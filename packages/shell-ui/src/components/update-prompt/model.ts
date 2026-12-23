@@ -8,7 +8,7 @@ import { useAppStore } from "../../store";
  */
 export type UpdatePromptPhase =
   /** The offer itself: update now, or put it off. */
-  | { kind: "offer"; version: string; offersLater: boolean }
+  | { kind: "offer"; version: string; offersLater: boolean; /** What the release brings, when its feed says. */ summary: string | null }
   | { kind: "downloading"; version: string; percent: number }
   /** Downloaded after "Update now": the dialog restarts into it. */
   | { kind: "restarting"; version: string }
@@ -58,7 +58,7 @@ export function useUpdatePrompt(): UpdatePromptModel {
   const phase: UpdatePromptPhase = (() => {
     switch (update.status) {
       case "available":
-        return { kind: "offer", version: update.version, offersLater: update.prompt.snoozes > 0 };
+        return { kind: "offer", version: update.version, offersLater: update.prompt.snoozes > 0, summary: update.summary };
       case "downloading":
         return { kind: "downloading", version: update.version, percent: update.percent };
       case "ready":

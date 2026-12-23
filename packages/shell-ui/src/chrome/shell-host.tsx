@@ -73,6 +73,7 @@ export function veiledOf(state: AppState): boolean {
     state.overlay === "space-fork" ||
     state.overlay === "extension-sheet" ||
     state.overlay === "update" ||
+    state.overlay === "whats-new" ||
     state.overlay === "tab-switcher" ||
     state.overlay === "shortcut-sheet" ||
     state.overlay === "context-menu" ||

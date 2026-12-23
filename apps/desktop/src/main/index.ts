@@ -71,6 +71,7 @@ import {
   demoVendorHtml,
 } from "./demo-page";
 import { UpdateService } from "./update-service";
+import { whatsNewEnabled, whatsNewVersion, WhatsNewService } from "./whats-new-service";
 import { ReadAloudService, shellReadAloudSource } from "./read-aloud";
 import { WatchtowerService } from "./watchtower/service";
 import { TerminalService } from "./terminal/service";
@@ -354,6 +355,7 @@ protocol.registerSchemesAsPrivileged([
 const currentDir = fileURLToPath(new URL(".", import.meta.url));
 let shellWindow: BrowserWindow | null = null;
 let updates: UpdateService | null = null;
+let whatsNew: WhatsNewService | null = null;
 let browser: BrowserController | null = null;
 let runs: RunHub | null = null;
 let settings: SettingsStore | null = null;
@@ -2664,6 +2666,11 @@ function requireUpdates(): UpdateService {
   return updates;
 }
 
+function requireWhatsNew(): WhatsNewService {
+  if (whatsNew === null) throw new Error("what's new is not ready");
+  return whatsNew;
+}
+
 function requireSettings(): SettingsStore {
   if (settings === null) throw new Error("settings are not ready");
   return settings;
@@ -4461,7 +4468,7 @@ function installIpc(): void {
       case "list":
         return { type: "list", entries: archive.list(request.spaceId).map(archiveEntryView), retentionDays: requireSettings().get().tabs.archiveRetentionDays };
       case "remove":
-        return { type: "done", ok: archive.remove(request.entryId) !== null };
+        return { type: "done", ok: archive.discard(request.entryId) };
       case "clear":
         archive.clear(request.spaceId);
         return { type: "done", ok: true };
@@ -5474,6 +5481,11 @@ function installIpc(): void {
   ipcMain.on(IPC.updateSnooze, (event, choice: unknown) => {
     if (isShell(event.sender) && isUpdateSnooze(choice)) requireUpdates().snooze(choice);
   });
+  // ── What's new (@pistachio/shell-contracts/whats-new) ─────────────────────────────────
+  ipcMain.handle(IPC.whatsNewGet, () => requireWhatsNew().state());
+  ipcMain.on(IPC.whatsNewSeen, (event) => {
+    if (isShell(event.sender)) requireWhatsNew().seen();
+  });
   // ── First-run onboarding (@pistachio/shell-contracts/onboarding) ──────────────────────
   ipcMain.handle(IPC.browsersDetect, (event) =>
     isShell(event.sender) ? detectBrowsers() : [],
@@ -6225,6 +6237,14 @@ app.whenReady().then(async () => {
     return new Response("Not found", { status: 404 });
   });
   settings = new SettingsStore(app.getPath("userData"));
+  // Read before anything else of this launch is written: an install whose walkthrough is done has run before, so
+  // one with no record of the news came from a build older than the record, and is owed this build's.
+  whatsNew = new WhatsNewService({
+    userData: app.getPath("userData"),
+    version: whatsNewVersion(app.getVersion()),
+    ranBefore: settings.get().onboarding.completed,
+    enabled: whatsNewEnabled(),
+  });
   let desktopIcon = settings.get().appearance.desktopIcon;
   applyDesktopIcon(desktopIcon);
   settings.onChange((next) => {

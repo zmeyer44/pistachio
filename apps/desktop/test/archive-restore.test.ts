@@ -6,13 +6,13 @@
  * once a space is freed.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_TAB_GROUPS_PER_SPACE, type TabGroupInfo } from "@pistachio/shell-contracts/tab-groups";
 import type { ArchivedTab } from "@pistachio/shell-contracts/tab-archive";
-import { NO_ROOM_FOR_TABS, restoreArchiveEntry, type ArchiveRestoreHost } from "../src/main/archive-restore";
+import { NO_ROOM_FOR_TAB, NO_ROOM_FOR_TABS, restoreArchiveEntry, type ArchiveRestoreHost } from "../src/main/archive-restore";
 import { TabArchiveStore } from "../src/main/tab-archive-store";
 
 const dirs: string[] = [];
@@ -52,6 +52,80 @@ function browser(spaces: number) {
 }
 
 const page = (url: string): ArchivedTab => ({ title: url, url, faviconUrl: null, lastActiveAt: 1 });
+
+describe("filing into the archive", () => {
+  it("is on disk as soon as it is filed: the session forgets these tabs a moment later, and they must not be in neither", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pistachio-archive-restore-"));
+    dirs.push(dir);
+    const store = new TabArchiveStore(dir, () => 30);
+    store.add([{ kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://a.example/") }]);
+    // (Read by a second store, as a launch after a crash would: nothing flushed, no timer run.)
+    expect(new TabArchiveStore(dir, () => 30).list("work").map((entry) => (entry.kind === "tab" ? entry.tab.url : null))).toEqual(["https://a.example/"]);
+  });
+
+  it("keeps what was just taken out to be reopened in the file until its own save: the session has not written it yet", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "pistachio-archive-restore-"));
+      dirs.push(dir);
+      const urls = () => new TabArchiveStore(dir, () => 30).list("work").flatMap((entry) => (entry.kind === "tab" ? [entry.tab.url] : entry.tabs.map((tab) => tab.url))).sort();
+      const store = new TabArchiveStore(dir, () => 30);
+      const [single, group] = store.add([
+        { kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://a.example/") },
+        { kind: "group", spaceId: "work", reason: "closed", runId: null, group: { title: "Trip", color: "blue", origin: "manual" }, tabs: [page("https://b.example/"), page("https://c.example/")] },
+      ]);
+      // Restored: out of the archive in memory, and one of the space's two tabs with it.
+      store.remove(single!.id);
+      store.removeGroupTab(group!.id, 0);
+      expect(store.list("work")).toHaveLength(1);
+      // A space closed in the same moment is filed at once — with the restored still in the file, whole.
+      store.add([{ kind: "tab", spaceId: "work", reason: "closed", runId: null, tab: page("https://d.example/") }]);
+      expect(urls()).toEqual(["https://a.example/", "https://b.example/", "https://c.example/", "https://d.example/"]);
+      // The file's own save, after the session's: they have left it.
+      vi.advanceTimersByTime(200);
+      expect(urls()).toEqual(["https://c.example/", "https://d.example/"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps no copy of what a person removed or forgot", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pistachio-archive-restore-"));
+    dirs.push(dir);
+    const path = join(dir, "tab-archive.json");
+    const store = new TabArchiveStore(dir, () => 30);
+    const [secret] = store.add([{ kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://secret.example/") }]);
+    store.add([{ kind: "tab", spaceId: "home", reason: "idle", runId: null, tab: page("https://kept.example/") }]);
+    store.add([{ kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://other.example/") }]);
+    expect(readFileSync(`${path}.bak`, "utf8")).toContain("secret.example");
+
+    expect(store.discard(secret!.id)).toBe(true);
+    expect(store.discard(secret!.id)).toBe(false);
+    expect(existsSync(`${path}.bak`)).toBe(false);
+    expect(readFileSync(path, "utf8")).not.toContain("secret.example");
+
+    store.add([{ kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://more.example/") }]);
+    expect(readFileSync(`${path}.bak`, "utf8")).toContain("other.example");
+    store.clear("work");
+    expect(existsSync(`${path}.bak`)).toBe(false);
+    expect(readFileSync(path, "utf8")).not.toMatch(/other\.example|more\.example/);
+    // The file gone bad after, nothing forgotten comes back — and the other Profile's entry was written with it.
+    expect(new TabArchiveStore(dir, () => 30).list("home")).toHaveLength(1);
+  });
+
+  it("reads the save before when the file is an archive of no version it knows", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const dir = mkdtempSync(join(tmpdir(), "pistachio-archive-restore-"));
+    dirs.push(dir);
+    const path = join(dir, "tab-archive.json");
+    const store = new TabArchiveStore(dir, () => 30);
+    store.add([{ kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://a.example/") }]);
+    store.add([{ kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://b.example/") }]);
+    writeFileSync(path, JSON.stringify({ version: 99, entries: [] }));
+    expect(new TabArchiveStore(dir, () => 30).list("work")).toHaveLength(1);
+    warn.mockRestore();
+  });
+});
 
 describe("restoring a space from the archive", () => {
   it("keeps an empty space's entry when the Profile has no room for it, and restores it with its own id once a space is freed", async () => {
@@ -122,6 +196,38 @@ describe("restoring a space from the archive", () => {
     expect((await restoreArchiveEntry(store, restoring, { entryId: entry!.id }, () => true)).ok).toBe(true);
     expect(groups.find((group) => group.id === "lisbon")).toMatchObject({ title: "Lisbon", tabIds: [] });
     expect(store.get(entry!.id)).toBeNull();
+  });
+
+  it("keeps a filed tab's entry while the Profile's session has no room for it, and a filed space's tab in its entry", async () => {
+    const store = archive();
+    const [alone, space] = store.add([
+      { kind: "tab", spaceId: "work", reason: "idle", runId: null, tab: page("https://alone.example/") },
+      { kind: "group", spaceId: "work", reason: "closed", runId: null, groupId: "trip", group: { title: "Trip", color: "blue", origin: "manual" }, tabs: [page("https://a.example/"), page("https://b.example/")] },
+    ]);
+    const { state, host, restoring } = browser(0);
+    state.tabRoom = false;
+    expect(await restoreArchiveEntry(store, restoring, { entryId: alone!.id }, () => true)).toEqual({ ok: false, reason: NO_ROOM_FOR_TAB });
+    expect(await restoreArchiveEntry(store, restoring, { entryId: space!.id, tabIndex: 1 }, () => true)).toEqual({ ok: false, reason: NO_ROOM_FOR_TAB });
+    expect(host.hasRoomForTabs).toHaveBeenLastCalledWith("work", 1);
+    expect(host.restoreArchivedTabs).not.toHaveBeenCalled();
+    expect(store.get(alone!.id)?.kind).toBe("tab");
+    expect(store.get(space!.id)).toMatchObject({ kind: "group", tabs: [{ url: "https://a.example/" }, { url: "https://b.example/" }] });
+    // Tabs closed, each comes back and leaves the archive.
+    state.tabRoom = true;
+    expect((await restoreArchiveEntry(store, restoring, { entryId: alone!.id }, () => true)).ok).toBe(true);
+    expect((await restoreArchiveEntry(store, restoring, { entryId: space!.id, tabIndex: 1 }, () => true)).ok).toBe(true);
+    expect(store.get(alone!.id)).toBeNull();
+    expect(store.get(space!.id)).toMatchObject({ kind: "group", tabs: [{ url: "https://a.example/" }] });
+  });
+
+  it("leaves a filed space's tab in its entry when it could not be brought back", async () => {
+    const store = archive();
+    const [entry] = store.add([{ kind: "group", spaceId: "work", reason: "closed", runId: null, groupId: "trip", group: { title: "Trip", color: "blue", origin: "manual" }, tabs: [page("https://a.example/")] }]);
+    const { host, restoring } = browser(0);
+    // (The Profile gone under it: nothing is restored.)
+    host.restoreArchivedTabs.mockReturnValueOnce([]);
+    expect((await restoreArchiveEntry(store, restoring, { entryId: entry!.id, tabIndex: 0 }, () => true)).ok).toBe(false);
+    expect(store.get(entry!.id)).toMatchObject({ kind: "group", tabs: [{ url: "https://a.example/" }] });
   });
 
   it("lets an entry filed with no id (before spaces kept theirs) go with its last tab, as before", async () => {

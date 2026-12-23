@@ -27,6 +27,14 @@ export function sanitizePageResume(value: unknown, url: string): PageResumeState
   return { url, scrollX: coordinate(raw["scrollX"]), scrollY: coordinate(raw["scrollY"]), drafts };
 }
 
+/**
+ * Whether a checkpoint differs from the one before it only in where the page is scrolled to: the same document, the
+ * same drafts. (What is typed is worth saving at once; where the page was scrolled to a moment ago is not.)
+ */
+export function onlyScrolled(previous: PageResumeState | undefined, next: PageResumeState): boolean {
+  return previous !== undefined && previous.url === next.url && JSON.stringify(previous.drafts) === JSON.stringify(next.drafts);
+}
+
 /** Self-contained so both Electron's isolated preload and Playwright can run it. */
 export function capturePageResume(): PageResumeState {
   const drafts: PageResumeState["drafts"] = [];

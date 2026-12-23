@@ -18,6 +18,8 @@ export type ArchiveRestoreHost = Pick<
 /** Why a filed space did not come back: the Profile holds as many spaces as it may. */
 export const NO_ROOM_FOR_SPACE = "There is no room for another space here. Close one, then restore this again.";
 /** Why a filed space did not come back: the Profile's session would not keep its tabs beside the ones open (BrowserController.hasRoomForTabs). */
+/** Why a filed tab did not come back: the same, for one tab. */
+export const NO_ROOM_FOR_TAB = "There are too many tabs open here for that tab to come back. Close some, then restore this again.";
 export const NO_ROOM_FOR_TABS = "There are too many tabs open here for that space to come back. Close some, then restore this again.";
 
 /**
@@ -30,7 +32,10 @@ export const NO_ROOM_FOR_TABS = "There are too many tabs open here for that spac
  * lost with it, and one with tabs came back as loose tabs.) So is a space
  * whose tabs the Profile's session would not keep beside the ones open
  * (hasRoomForTabs): restored, they would be dropped at the next save and
- * gone at the next launch, the entry spent.
+ * gone at the next launch, the entry spent. One tab is held to the same
+ * (since 2026-12-22; until then a tab restored into a full Profile was
+ * reported back, its entry spent, and gone at the next launch), and a tab of
+ * a filed space leaves its entry only once it is back.
  *
  * `quiet`: back, and nothing brought in front — the Undo of a close nobody
  * pressed (an extension's, docs/primitives.md §2.6) puts the space back where
@@ -51,9 +56,12 @@ export async function restoreArchiveEntry(
     // (One tab of it, as a loose tab: no space is made, and the entry keeps the rest — a space's own entry even with no
     // tab left, the space alone (TabArchiveStore.removeGroupTab). The space is not remade around this one tab: its id
     // taken then, restoring the rest whole would make a second space under a new one.)
-    const tab = archive.removeGroupTab(entry.id, request.tabIndex);
-    tabIds = tab === null ? [] : host.restoreArchivedTabs(spaceId, [tab]);
+    const tab = entry.tabs[request.tabIndex];
+    if (tab !== undefined && !host.hasRoomForTabs(spaceId, 1)) return { ok: false, reason: NO_ROOM_FOR_TAB };
+    tabIds = tab === undefined ? [] : host.restoreArchivedTabs(spaceId, [tab]);
+    if (tabIds.length > 0) archive.removeGroupTab(entry.id, request.tabIndex);
   } else if (entry.kind === "tab") {
+    if (!host.hasRoomForTabs(spaceId, 1)) return { ok: false, reason: NO_ROOM_FOR_TAB };
     tabIds = host.restoreArchivedTabs(spaceId, [entry.tab]);
     if (tabIds.length > 0) archive.remove(entry.id);
   } else {

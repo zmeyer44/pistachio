@@ -1986,6 +1986,41 @@
     opacity: 0;
   }
 }
+/* "What's new" (components/whats-new): a feature's stage and words come in from the side they were paged from; the
+   first one arrives with the card. A picture with a dark twin shows the one that suits the window. */
+@keyframes whats-new-move {
+  from {
+    opacity: 0;
+    transform: translateX(var(--whats-new-from));
+  }
+}
+.whats-new-move[data-direction="forward"] {
+  --whats-new-from: 14px;
+  animation: whats-new-move 260ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+.whats-new-move[data-direction="back"] {
+  --whats-new-from: -14px;
+  animation: whats-new-move 260ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+.whats-new-art-dark,
+:root[data-color-scheme="dark"] .whats-new-art-light {
+  display: none;
+}
+:root[data-color-scheme="dark"] .whats-new-art-dark {
+  display: block;
+}
+@media (prefers-reduced-motion: reduce) {
+  .whats-new-move {
+    animation: none !important;
+  }
+  .whats-new-scene *,
+  .whats-new-scene *::before,
+  .whats-new-scene *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
 @keyframes panel-in {
   from {
     opacity: 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boundPageResumes, sanitizePageResume } from "../src/page-resume.js";
+import { boundPageResumes, onlyScrolled, sanitizePageResume, type PageResumeState } from "../src/page-resume.js";
 
 describe("portable page checkpoints", () => {
   it("rejects other documents and local or privileged URLs", () => {
@@ -24,4 +24,20 @@ it("keeps the active page checkpoint within a session-wide budget without droppi
   expect(bounded[199]?.resume).toEqual(tabs[199]?.resume);
   expect(bounded.filter(tab => tab.resume).length).toBeLessThan(20);
   expect(tabs.every(tab => tab.resume)).toBe(true);
+});
+
+describe("onlyScrolled", () => {
+  const at = (scrollY: number, value = "a draft", url = "https://example.com/doc"): PageResumeState => ({ url, scrollX: 0, scrollY, drafts: [{ id: "body", name: "", value }] });
+
+  it("is a checkpoint that differs only in where the page is scrolled to", () => {
+    expect(onlyScrolled(at(0), at(400))).toBe(true);
+    expect(onlyScrolled(at(0), { ...at(0), scrollX: 12 })).toBe(true);
+  });
+
+  it("is not a page's first checkpoint, another document's, or one with something typed", () => {
+    expect(onlyScrolled(undefined, at(400))).toBe(false);
+    expect(onlyScrolled(at(0), at(400, "a draft", "https://example.com/other"))).toBe(false);
+    expect(onlyScrolled(at(0), at(400, "a draft, and more"))).toBe(false);
+    expect(onlyScrolled(at(0), { ...at(0), drafts: [] })).toBe(false);
+  });
 });

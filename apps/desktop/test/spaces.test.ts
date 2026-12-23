@@ -11,7 +11,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_TAB_GROUPS_PER_SPACE, dayRowUnits, isPersonsGroup, sanitizeTabGroups, withoutTabs, type TabGroupInfo } from "@pistachio/shell-contracts/tab-groups";
 import { TAB_SESSION_VERSION, type DurableSpaceSession, type DurableTab, type DurableTabSession } from "@pistachio/shell-contracts/tab-session";
 import { DeskConversationStore } from "../src/main/desk-conversations";
@@ -735,6 +735,27 @@ describe("a session with spaces across a launch", () => {
     writeFileSync(join(broken, "tab-session.json"), "{ not json");
     // A file that cannot be read counts as none: that launch is a fresh install's, with its home tab.
     expect(new TabSessionStore(broken, () => new Set(["work"])).existed()).toBe(false);
+  });
+
+  it("reads the save before, and at the launch after too, when the file is a session in name only", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const session = (id: string): DurableTabSession => ({ version: TAB_SESSION_VERSION, spaces: { work: { tabs: [tab(id)], activeTabId: id, recentTabIds: [], splitGroups: [] } } });
+    for (const hollow of [{ version: TAB_SESSION_VERSION, spaces: null }, { version: TAB_SESSION_VERSION }, { version: TAB_SESSION_VERSION, spaces: [] }, { version: 99, spaces: {} }]) {
+      const dir = scratch();
+      const store = new TabSessionStore(dir, () => new Set(["work"]));
+      store.save(session("a"));
+      store.flush();
+      store.save(session("b"));
+      store.flush();
+      // (sanitizeTabSession reads each of these as a session with no tabs: read so, the backup would be passed by and then replaced.)
+      writeFileSync(join(dir, "tab-session.json"), JSON.stringify(hollow));
+      const recovered = new TabSessionStore(dir, () => new Set(["work"]));
+      expect(recovered.existed(), JSON.stringify(hollow)).toBe(true);
+      expect(recovered.get().spaces["work"]?.tabs.map((entry) => entry.id)).toEqual(["a"]);
+      // Nothing saved in that launch: the next reads the same.
+      expect(new TabSessionStore(dir, () => new Set(["work"])).get().spaces["work"]?.tabs.map((entry) => entry.id)).toEqual(["a"]);
+    }
+    warn.mockRestore();
   });
 
   it("says whether a flush reached the disk: a session that could not be written is in memory alone", () => {

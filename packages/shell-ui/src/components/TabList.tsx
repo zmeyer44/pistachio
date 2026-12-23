@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   Check,
@@ -187,18 +187,7 @@ function warmOnRest(tabId: string | null): void {
   if (tabId !== null) restTimer = window.setTimeout(() => nativeApi()?.prewarmTab?.(tabId), 60);
 }
 
-function TabRow({
-  flipId,
-  tab,
-  selected = false,
-  dragging = false,
-  memberOf = null,
-  underEntry = false,
-  beside,
-  onActivate,
-  onPointerDown,
-  onContextMenu,
-}: {
+interface TabRowProps {
   flipId: string;
   tab: ChromeTab;
   selected?: boolean;
@@ -213,7 +202,56 @@ function TabRow({
   onActivate: (event: TabSelectionEvent) => void;
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
   onContextMenu: (e: React.MouseEvent) => void;
-}) {
+}
+
+/**
+ * A tab's row, drawn again only when something of it changed. The list is drawn for every publish of the tabs —
+ * several for each page that loads, in front or not — and gives each row handlers made for that drawing, so a row
+ * that took them as they come was drawn again every time with nothing of it changed: every row, its marks and its
+ * buttons, and its elements gone over again at the commit. Measured 2026-12-22 with 41 tabs, that was most of the
+ * ~50 ms of the shell's thread each load of a page in the background cost. The handlers here are the same ones
+ * for the row's life and call the list's latest, so the row is drawn again for its tab (which keeps its object
+ * while nothing of it changes — lib/chrome-tabs.ts) and for the few things said of it, and for nothing else.
+ */
+function TabRow(props: TabRowProps) {
+  const latest = useRef(props);
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
+  const [steady] = useState(() => ({
+    onActivate: (event: TabSelectionEvent): void => latest.current.onActivate(event),
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>): void => latest.current.onPointerDown(e),
+    onContextMenu: (e: React.MouseEvent): void => latest.current.onContextMenu(e),
+    beside: (): void => latest.current.beside?.(),
+  }));
+  return (
+    <TabRowBody
+      flipId={props.flipId}
+      tab={props.tab}
+      selected={props.selected}
+      dragging={props.dragging}
+      memberOf={props.memberOf}
+      underEntry={props.underEntry}
+      beside={props.beside === undefined ? undefined : steady.beside}
+      onActivate={steady.onActivate}
+      onPointerDown={steady.onPointerDown}
+      onContextMenu={steady.onContextMenu}
+    />
+  );
+}
+
+const TabRowBody = memo(function TabRowBody({
+  flipId,
+  tab,
+  selected = false,
+  dragging = false,
+  memberOf = null,
+  underEntry = false,
+  beside,
+  onActivate,
+  onPointerDown,
+  onContextMenu,
+}: TabRowProps) {
   const closeTab = useAppStore((s) => s.closeTab);
   const working = useAgentWorkingIn(tab.id);
   // A row taken away under the pointer (the card put away by ⌘S, turned to another view) never hears it leave.
@@ -288,7 +326,7 @@ function TabRow({
       <DeskRowMark tabId={tab.id} />
     </div>
   );
-}
+});
 
 /**
  * An extension's mark on a tab's row (docs/primitives.md §4.7): a glyph, or a dot, in its tone, drawn by the shell

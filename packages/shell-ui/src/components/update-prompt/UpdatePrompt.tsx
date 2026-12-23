@@ -17,6 +17,10 @@ const COMES_BACK = "Your tabs and Profiles come back just as they are.";
  * narrow card, the choice stacked under it, and the download drawn as a
  * ring around the mark rather than a bar beside it. The nut alone, not the
  * dock icon: a squircle's corners fight the ring's circle.
+ *
+ * An offer leads with what the release brings, when its feed says
+ * (`updateSummary`): that sentence is the reason to update, so it takes the
+ * body's place and weight, and how the update goes steps back under it.
  */
 export function UpdatePrompt() {
   const model = useUpdatePrompt();
@@ -31,6 +35,7 @@ export function UpdatePrompt() {
         : phase.kind === "ready" || phase.kind === "restarting"
           ? phase.version
           : null;
+  const summary = phase.kind === "offer" ? phase.summary : null;
   const ring =
     phase.kind === "downloading" ? phase.percent : phase.kind === "restarting" || phase.kind === "ready" ? 100 : phase.kind === "checking" ? -1 : null;
 
@@ -41,7 +46,7 @@ export function UpdatePrompt() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="update-prompt-title"
-        aria-describedby="update-prompt-body"
+        aria-describedby={summary === null ? "update-prompt-body" : "update-prompt-summary update-prompt-body"}
         data-testid="update-prompt"
         data-phase={phase.kind}
         tabIndex={-1}
@@ -70,7 +75,16 @@ export function UpdatePrompt() {
         {chip === null ? null : (
           <span className="mt-2 inline-flex rounded-full bg-gray-100 px-2.5 py-0.5 font-mono text-label-12 text-gray-900 tabular-nums">{chip}</span>
         )}
-        <p id="update-prompt-body" className="mt-3 text-copy-14 text-balance text-gray-900" aria-live="polite">
+        {summary === null ? null : (
+          <p id="update-prompt-summary" data-testid="update-prompt-summary" className="mt-3 text-copy-14 text-balance wrap-break-word text-gray-1000">
+            {summary}
+          </p>
+        )}
+        <p
+          id="update-prompt-body"
+          className={cn("text-balance text-gray-900", summary === null ? "mt-3 text-copy-14" : "mt-2 text-copy-13")}
+          aria-live="polite"
+        >
           {body(phase)}
         </p>
 

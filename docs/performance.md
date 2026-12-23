@@ -187,3 +187,35 @@ The chrome views' pages are loaded from `file:`, which keeps no code cache eithe
 - **Show a live tab at once** (`switch-live-arrival`): built, 453 → 6–10 ms. It waits for someone to watch the space switch with it on.
 - **Shields' answer pushed with the document's commit**, instead of asked for by the frame: needs a patch to Electron.
 - **The owner's own complaint, on a screen that is on:** a cold article's first paint was 361 ms against Chrome's 101 ms, and the defaults did not move it.
+
+## 8. What breaks, and the sidebar's rows (2026-12-22)
+
+A third review — four readings of the code by area, a second by Codex, and probes of the built app — looked for what §1–§7 could not have found. Their benches run with `PISTACHIO_E2E=1`, which leaves the account's services off: nothing a signed-in account does (sync, the session's restore point, the polls) is in any number above. What follows was built; what was found and not built is at the end.
+
+**Main waited for good, or left itself behind.**
+
+- *A picture of a page with no document.* Electron's `capturePage` never settles on a page that has committed no document — one still waiting on its server, or whose address was a file. The address bar, the menus and the tab switcher show once the pages beneath are pictured, so ⌘L over such a tab did nothing (probed: not up after 8 s). Every picture main takes is now `pictureOf` (`page-picture.ts`): none is asked of a page with no document, and none is waited on past 1 s where somebody is waiting, 2 s where nobody is.
+- *A window closed and opened again.* On macOS the app outlives its window; the next window's controller met the same persisted sessions still carrying the last one's `will-download` and passkey listeners, which answer for a controller with no tabs. Probed: the second window's download came back `cancelled`. A controller now takes its listeners off what outlives it (`#lasting`), the read-aloud service's among them.
+
+**Tabs in neither file.**
+
+- *Filed, then written.* Tidy and a closed space took tabs out of the session (saved 120 ms later) and then filed them in the archive (saved 150 ms later): 30 ms and more with the tabs in neither file. The archive now writes what it is given at once, and Tidy files what it has closed before it commits the session or waits on anything.
+- *One tab restored into a full Profile* (200 tabs are read back) was reported restored, its entry spent, and gone at the next launch. It is refused as a space is, and its entry kept.
+- *The files themselves* (`durable-file.ts`: the session, the Profiles, the archive, the spaces away, the shelf). Flushed before the rename, where nothing was; the file replaced kept as `.bak`; a file that cannot be read set aside as `.unreadable` and the `.bak` read in its place and put back as the file, so the launch after reads the same. What a person removes from the archive, or forgets of it, is saved with no copy kept (`forget`): the `.bak` would otherwise hold it, and a file gone bad bring it back. The startup QUIC decision asks the same file the Profile store will read, backup included. Until now an unreadable list of Profiles became the default Profile alone, and the session's next save dropped every other Profile's tabs.
+
+**Work for nothing.**
+
+- *A page being read* reported where it was scrolled to every 600 ms, and for a signed-in account each report rebuilt every Profile's session, wrote it and published all of it, sealed, to the other devices. What is typed still saves at once; a scroll alone asks for a save at most every 5 s (`SCROLL_SAVE_DELAY_MS`) and otherwise rides with the next one.
+- *The sidebar's rows.* The list is drawn for every publish of the tabs — nine for one page's load — and handed each row new handlers, so every row was drawn again each time. With 41 tabs, twenty loads of pages not in front:
+
+| The shell's thread, 20 background loads, 41 tabs | Before | Rows memoized |
+|---|---:|---:|
+| Tasks | 1,087 ms | 575 ms |
+| Script | 545 ms | 137 ms |
+| Garbage collection | 58 ms | 4 ms |
+
+  One run each, by CDP's clocks and a 200 µs sampling profile, on the built bundle. What is left is mostly not script: 305 ms outside it, the snapshot's arrival among it.
+
+**Measured and left alone.** At rest main and the shell say nothing to each other (0 messages in 10 s, with 1 tab or 41). The shell does not leak (nodes and listeners flat after a collection across 60 switches and 20 loads). The address bar's wait for its pictures is 43–59 ms over one page (106 the first time).
+
+**Found and not built.** A Profile's 201st tab is dropped at the next save (the restores above are guarded; opening one is not). The shell window has no recovery from a crash, a hang or a load that fails. Links from other apps wait on each page's load before the window comes forward. The desk pictures hidden pages on its timers at rest (44 captures in 32 s for a space of 12 tabs) and never lets go of a closed tab's picture. Watchtower's process runs while Watchtower is off (63 MB at launch). A streamed reply resends the whole conversation every 40 ms. Each synced bookmark rewrites the library. The other stores still write unflushed.

@@ -1,4 +1,4 @@
-import { sanitizePageResume, type PageResumeState } from "@pistachio/shell-contracts/page-resume";
+import { onlyScrolled, sanitizePageResume, type PageResumeState } from "@pistachio/shell-contracts/page-resume";
 import { probeSection } from "./perf-probe";
 import { perfFlag } from "./perf-flags";
 import { randomUUID } from "node:crypto";
@@ -102,6 +102,7 @@ import { smartFindPageFor } from "./smart-find";
 import { focusEmulationAttached, setFocusEmulation } from "./forced-focus";
 import { holdDebugger, releaseDebugger } from "./debugger-hold";
 import { freshenStills, glanceMoves } from "./glance-scope";
+import { PAGE_PICTURE_PATIENT_MS, pictureOf } from "./page-picture";
 import { CrashReloads, crashKind, DragWatch, pageSite, readPageDragReport, type PageDrag, type PageHealthEvent } from "./page-health";
 import { diedOfMemory, FREEZE_HIDDEN_MS, freezePage, readPressureLevel, tabsToSleep, thawPage, trimPage, TRIM_HIDDEN_MS, type RestingTab } from "./tab-rest";
 import { MODIFIER_KEYS, type ModifierKeys } from "./os-keys";
@@ -304,6 +305,13 @@ const GLANCE_INTENT_TTL_MS = 1_000;
  * whatever is up and is put up all the same.
  */
 const GLANCE_BACKDROP_WAIT_MS = 800;
+/**
+ * How long a Glance whose load ended with no page come of it waits to hear
+ * that its address was a file (will-download follows the end of the load
+ * that became the download by a few milliseconds, and closes the Glance
+ * itself) before it closes as one with nothing to show (#watchPagelessGlance).
+ */
+const GLANCE_NO_PAGE_WAIT_MS = 1_000;
 /** No Glance down to bring back: #settleGlances for the paths that only take one down. */
 const NO_GLANCES: ReadonlyMap<string, never> = new Map<string, never>();
 /** How long a released presentation keeps the page's viewport pinned. */
@@ -358,6 +366,11 @@ function isViewFollow(value: unknown): value is ViewFollow {
 }
 /** How long publishing's save waits for more changes (persistSessionSoon): the tab session store's own write delay. */
 const SESSION_SAVE_DELAY_MS = 120;
+/**
+ * How long where a page is scrolled to may go unsaved when nothing else changes (acceptPageResume): what a crash
+ * costs is that much of a scroll position, and what a quit costs is nothing (shutdown saves).
+ */
+const SCROLL_SAVE_DELAY_MS = 5_000;
 const RECENTLY_CLOSED_LIMIT = 25;
 /** How long a closing page gets to answer beforeunload before it is closed regardless. */
 const UNLOAD_ANSWER_TIMEOUT_MS = 10_000;
@@ -542,6 +555,14 @@ interface ManagedGlance {
   returns: number;
   /** It had the keyboard as it went down with its tab, and has it back once it is up again. */
   keyboard: boolean;
+  /**
+   * It has something to show: a page its load brought, or the words for a
+   * load that failed (#showNavigationError). Not the same as its view
+   * having a document (page-picture.ts, hasDocument): a failed HTTPS upgrade leaves
+   * Chromium's empty error document under the HTTP load that follows it,
+   * which may yet turn out to be a file.
+   */
+  shows: boolean;
   /**
    * Back with its tab, its backdrop being taken afresh (#settleBackdrop):
    * the pages under it may have changed while it was down. Until it is,
@@ -1284,6 +1305,8 @@ export class BrowserController {
   readonly #leanPagePublish = perfFlag("lean-page-publish", false);
   /** The session's save waiting for a burst of publishes to end (persistSessionSoon). */
   #persistTimer: NodeJS.Timeout | null = null;
+  /** A save owed to a page scrolled and nothing else (acceptPageResume). */
+  #scrollSaveTimer: NodeJS.Timeout | null = null;
   readonly #lazySessionSave = perfFlag("lazy-session-save", true);
   /** Called after a tab view is added to the window, so overlays can re-raise. */
   readonly #onViewAdded: () => void;
@@ -1361,6 +1384,16 @@ export class BrowserController {
   /** initialize has run: a Profile left with no space may be given a fresh one (#settleCurrentGroups). */
   #initialized = false;
   readonly #configuredSessions = new WeakSet<Session>();
+  /**
+   * What this controller put on things that outlive it — a listener on a
+   * persisted session, on an app-wide service — each taken off as it goes
+   * (shutdown). A session's handlers are replaced by the next controller's
+   * (#configureSession); its listeners are not, and one left behind answers
+   * for a controller with no tabs: every download cancelled as no tab's,
+   * every passkey choice refused. (Until 2026-12-22 they were left: on
+   * macOS, a window closed and opened again could download nothing.)
+   */
+  readonly #lasting: Array<() => void> = [];
   readonly #hooks: BrowserControllerHooks;
   /**
    * Connections warmed before a navigation asks for them (./navigation-warmup.ts): the address bar's active row
@@ -1767,7 +1800,7 @@ export class BrowserController {
     this.#isFavoriteAnchor = isFavoriteAnchor;
     this.#onTabSwitcherInput = onTabSwitcherInput;
     this.#readAloud = readAloud;
-    this.#readAloud.onProgress((clip) => this.#readAloudProgress(clip));
+    this.#lasting.push(this.#readAloud.onProgress((clip) => this.#readAloudProgress(clip)));
     this.#reader = reader;
     this.#bookmarkArticle = bookmarkArticle;
     this.#reader.setActions(this.#readerActions());
@@ -1842,6 +1875,7 @@ export class BrowserController {
     // main has already let go of. What is still queued for one finds it gone,
     // as it does a closed tab's.
     this.#shutDown = true;
+    for (const off of this.#lasting.splice(0)) off();
     for (const timer of this.#mediaRevealTimers.values()) clearTimeout(timer);
     this.#mediaRevealTimers.clear();
     for (const release of this.#deskReleases.values())
@@ -2180,9 +2214,9 @@ export class BrowserController {
     // The shell draws the home page and the brief itself; the view has nothing to show.
     if (contents.isDestroyed() || isShellPageUrl(tab.info.url)) return null;
     try {
-      let image = await contents.capturePage(undefined, { stayHidden: true });
-      if (image.isEmpty() && allowShow && !contents.isDestroyed()) image = await contents.capturePage();
-      if (image.isEmpty()) return null;
+      let image = await pictureOf(contents, { stayHidden: true });
+      if (image === null && allowShow) image = await pictureOf(contents);
+      if (image === null) return null;
       // Never wider than the card at 2×, and never wider than the view's
       // CSS box, which a HiDPI capture exceeds by the scale factor.
       const width = Math.min(SWITCHER_THUMBNAIL_WIDTH, tab.view.getBounds().width || SWITCHER_THUMBNAIL_WIDTH);
@@ -2438,9 +2472,23 @@ export class BrowserController {
     const tab = [...this.#tabs.values()].find(candidate => viewContentsId(candidate.view) === contentsId);
     if (!tab || tab.info.kind !== "human" || tab.info.unlisted) return;
     const state = sanitizePageResume(value, tab.view.webContents.getURL());
-    if (!state || JSON.stringify(state) === JSON.stringify(this.#pageResume.get(tab.info.id))) return;
+    const previous = this.#pageResume.get(tab.info.id);
+    if (!state || JSON.stringify(state) === JSON.stringify(previous)) return;
     this.#pageResume.set(tab.info.id, state);
-    this.persistSession();
+    // What was typed is saved at once. Where the page is scrolled to rides with the next save of anything, and by
+    // itself asks for one only every few seconds: a page being read reports several times in every two (the
+    // preload's 600 ms), and each save rebuilds every Profile's session, writes the file and publishes the whole
+    // of it, sealed, to the person's other devices. (Until 2026-12-22 each report did all of that.)
+    if (!onlyScrolled(previous, state)) {
+      this.persistSession();
+      return;
+    }
+    if (this.#scrollSaveTimer !== null || this.#shutDown) return;
+    this.#scrollSaveTimer = setTimeout(() => {
+      this.#scrollSaveTimer = null;
+      this.persistSession();
+    }, SCROLL_SAVE_DELAY_MS);
+    this.#scrollSaveTimer.unref?.();
   }
 
   /**
@@ -2467,6 +2515,11 @@ export class BrowserController {
     if (this.#persistTimer !== null) {
       clearTimeout(this.#persistTimer);
       this.#persistTimer = null;
+    }
+    // (Every save carries where each page is scrolled to: one waiting to be asked for is not needed.)
+    if (this.#scrollSaveTimer !== null) {
+      clearTimeout(this.#scrollSaveTimer);
+      this.#scrollSaveTimer = null;
     }
     if (this.#shutDown) return;
     for (const id of this.#pageResume.keys()) if (this.#tabInfo(id) === null) this.#pageResume.delete(id);
@@ -5907,8 +5960,13 @@ export class BrowserController {
       // Shields' warning) instead of showing the failure — in a tab, and in
       // a Glance, which lives outside #tabs.
       if (info.kind === "human" && this.#hooks.shields?.navigationFailed(view.webContents, url, code) === true) return;
-      if (this.#tabs.get(info.id) !== tab) return;
-      this.#endWake(info.id);
+      // A Glance's failed load says what went wrong as a tab's does. (Until 2026-12-22 only a tab's did: a Glance on an
+      // address that could not be reached stood as an empty card, Chromium's error page having nothing in it.)
+      const own = this.#tabs.get(info.id) === tab;
+      const glance = own ? null : this.#glanceOf(tab);
+      if (!own && glance === null) return;
+      if (own) this.#endWake(info.id);
+      if (glance !== null) glance.shows = true;
       this.#showNavigationError(tab, { url, code, description });
     });
     // A dead renderer leaves nothing behind that can clean up after itself:
@@ -6899,6 +6957,7 @@ export class BrowserController {
       target.on("select-webauthn-account", (_event, _details, callback) =>
         callback(null),
       );
+      this.#untilShutdown(target, "select-webauthn-account");
       target.setPermissionRequestHandler((_contents, _permission, callback) =>
         callback(false),
       );
@@ -7019,6 +7078,7 @@ export class BrowserController {
         origin,
       );
     });
+    this.#untilShutdown(target, "select-webauthn-account");
     const onPermissionRequest = (
       contents: WebContents,
       rawPermission: Parameters<Parameters<Session["setPermissionRequestHandler"]>[0] & object>[1],
@@ -7241,7 +7301,19 @@ export class BrowserController {
         return;
       }
       this.#trackDownload(tab, item, event);
+      this.#closeGlanceForFile(tab, item, event.defaultPrevented);
     });
+    this.#untilShutdown(target, "will-download");
+  }
+
+  /**
+   * The listener just put on a session for `event` (the last one on it) is
+   * this controller's until it goes: taken off at shutdown (#lasting).
+   */
+  #untilShutdown(target: Session, event: "will-download" | "select-webauthn-account"): void {
+    const listener = target.listeners(event).at(-1) as ((...args: unknown[]) => void) | undefined;
+    if (listener === undefined) return;
+    this.#lasting.push(() => void target.removeListener(event as "will-download", listener as never));
   }
 
   acceptPolicyBlocked(senderId: number, action: GuardedBrowserAction): void {
@@ -8214,7 +8286,7 @@ export class BrowserController {
       files: false,
       extensionId: null,
     };
-    this.#glance = {
+    const glance: ManagedGlance = {
       tab,
       ownerTabId: owner.info.id,
       source,
@@ -8226,9 +8298,15 @@ export class BrowserController {
       promotionStaged: false,
       returns: 0,
       keyboard: false,
+      shows: false,
       refreshing: null,
     };
+    this.#glance = glance;
     const refresh = this.#wireManagedTab(tab);
+    view.webContents.once("did-navigate", () => {
+      glance.shows = true;
+    });
+    view.webContents.on("did-stop-loading", () => this.#watchPagelessGlance(tab));
     this.#applyLayout();
     this.#emitGlance();
     void view.webContents
@@ -8290,16 +8368,16 @@ export class BrowserController {
     // Closing from now, before the capture yields: its tab left while the frame is taken closes it, never keeps it.
     glance.dismissed = true;
     let dataUrl: string | null = null;
-    if (
-      glance.tab.view.getVisible() &&
-      !glance.tab.view.webContents.isDestroyed()
-    ) {
-      try {
-        const image = await glance.tab.view.webContents.capturePage();
-        if (!image.isEmpty()) dataUrl = encodeStill(image, "jpeg");
-      } catch {
-        // The opening animation may be dismissed before the first frame.
-      }
+    // (A page that closed itself — window.close() — leaves its view with none.)
+    const contents = glance.tab.view.webContents as WebContents | undefined;
+    // Only a page with a document has a frame to take: of one without — still waiting on its server, or its address no
+    // page at all — capturePage never answers, and the shell, which waits here before it closes the card, never closed
+    // it: no Escape, click or ✕ after the first did anything (until 2026-12-22). Nor is any other frame waited on for
+    // long (a page that has stopped painting): the card then settles away empty. (pictureOf, as for every picture.)
+    if (glance.tab.view.getVisible()) {
+      // (None either when the opening animation is dismissed before the first frame.)
+      const image = await pictureOf(contents);
+      if (image !== null) dataUrl = encodeStill(image, "jpeg");
     }
     if (this.#glance !== glance) return null;
     glance.preparedForClose = true;
@@ -8386,6 +8464,114 @@ export class BrowserController {
     // (A page that closed itself — window.close() — leaves its view with none.)
     const contents = glance.tab.view.webContents as WebContents | undefined;
     if (contents !== undefined && !contents.isDestroyed()) contents.close();
+  }
+
+  /** The Glance a page is, up or down with its tab: null for a tab's page (a Glance taken in is one). */
+  #glanceOf(tab: ManagedTab): ManagedGlance | null {
+    if (this.#glance?.tab === tab) return this.#glance;
+    for (const glance of this.#hiddenGlances.values()) if (glance.tab === tab) return glance;
+    return null;
+  }
+
+  /** Close one Glance, up or down with its tab. */
+  #dropGlance(glance: ManagedGlance): void {
+    if (this.#glance === glance) {
+      this.#discardGlance();
+      return;
+    }
+    if (this.#hiddenGlances.get(glance.ownerTabId) !== glance) return;
+    this.#hiddenGlances.delete(glance.ownerTabId);
+    this.#closeGlancePage(glance);
+  }
+
+  /**
+   * The Glance a page is, if it has nothing to show: no page of its load's,
+   * no words for a failed one. Null too for one being taken in
+   * (promotionStaged): the desk has already made room for its window, and it
+   * is a tab from here, as one opened on a file is.
+   */
+  #pagelessGlance(tab: ManagedTab): ManagedGlance | null {
+    const glance = this.#glanceOf(tab);
+    const contents = tab.view.webContents as WebContents | undefined;
+    if (glance === null || glance.shows || glance.promotionStaged) return null;
+    return contents === undefined || contents.isDestroyed() ? null : glance;
+  }
+
+  /**
+   * A Glance's load has ended. One that left it nothing to show — its
+   * address was a file (will-download closes it then, #closeGlanceForFile),
+   * was answered with nothing (a 204), or went to another app — has nothing
+   * to preview and never will: after a moment's wait to hear of a download,
+   * it closes, rather than stand as an empty card. One with a page, or
+   * loading again by then (an HTTPS upgrade gone back to HTTP), stays. So
+   * does one with a question still open (may its link open another app?):
+   * closing it would answer no for the person, so it is looked at again
+   * each moment until they have answered.
+   */
+  #watchPagelessGlance(tab: ManagedTab): void {
+    const idle = (): ManagedGlance | null => {
+      const glance = this.#pagelessGlance(tab);
+      return glance === null || glance.tab.view.webContents.isLoading() ? null : glance;
+    };
+    if (idle() === null) return;
+    const timer = setTimeout(() => {
+      const glance = idle();
+      if (glance === null) return;
+      for (const held of this.#pendingPermissions.values()) {
+        if (held.tabId !== tab.info.id) continue;
+        this.#watchPagelessGlance(tab);
+        return;
+      }
+      this.#dropGlance(glance);
+    }, GLANCE_NO_PAGE_WAIT_MS);
+    timer.unref?.();
+  }
+
+  /**
+   * The address a Glance was opened on turned out to be a file: there is
+   * nothing to preview, so the card goes at once — as the tab a browser
+   * opens for a file closes itself — and the download goes on, in the list
+   * as any is. (Until 2026-12-22 the card stayed, empty: a file opened from
+   * a kept tab, Slack's, left one up that could not be closed.) Its page is
+   * closed only once the file has somewhere to go, or the download is over:
+   * where to save it is asked on the window of the page that began it, which
+   * a page closed before then is not on. A Glance with a page, one of whose
+   * links began the download, stays up.
+   */
+  #closeGlanceForFile(tab: ManagedTab, item: DownloadItem, blocked: boolean): void {
+    const glance = this.#pagelessGlance(tab);
+    if (glance === null) return;
+    const contents = tab.view.webContents;
+    if (this.#glance === glance) {
+      this.#glance = null;
+      this.#stopRefreshing(glance);
+      glance.tab.view.setVisible(false);
+      this.#applyLayout();
+      this.#emitGlance();
+    } else {
+      this.#hiddenGlances.delete(glance.ownerTabId);
+    }
+    let closed = false;
+    const close = (): void => {
+      if (closed) return;
+      closed = true;
+      item.removeListener("updated", settled);
+      item.removeListener("done", close);
+      // (The window may have gone meanwhile, the app quitting with the download under way: only the page is left to close.)
+      if (!this.#shutDown) this.#closeGlancePage(glance);
+      else if (!contents.isDestroyed()) contents.close();
+    };
+    const settled = (): void => {
+      if (item.getSavePath() !== "") close();
+    };
+    // A download the policy refused is cancelled as this returns, and is heard from no more. (Not from inside the
+    // event: the load that became it is still being let go of.)
+    if (blocked) {
+      setImmediate(close);
+      return;
+    }
+    item.on("updated", settled);
+    item.once("done", close);
   }
 
   /**
@@ -11368,8 +11554,8 @@ export class BrowserController {
         const laid = await this.#layOutHeldPage(tab, under.size, under.cover);
         if (!this.#liveHeld.has(tabId)) this.#liveUnlaid.delete(tabId);
         if (!laid || contents.isDestroyed()) return null;
-        const taken = await contents.capturePage();
-        if (taken.isEmpty()) return null;
+        const taken = await pictureOf(contents, { within: PAGE_PICTURE_PATIENT_MS });
+        if (taken === null) return null;
         const scale = this.#captureScale();
         const pictured = taken.getSize();
         return {
@@ -11469,11 +11655,11 @@ export class BrowserController {
         const zoomed = this.#deskZooms.get(tabId);
         const taken =
           zoomed !== undefined
-            ? ((await this.#captureAtViewSize(tab)) ?? (await tab.view.webContents.capturePage()))
+            ? ((await this.#captureAtViewSize(tab)) ?? (await pictureOf(tab.view.webContents, { within: PAGE_PICTURE_PATIENT_MS })))
             : sized
               ? await this.#captureAtViewSize(tab)
-              : await tab.view.webContents.capturePage();
-        if (taken === null || taken.isEmpty()) return null;
+              : await pictureOf(tab.view.webContents, { within: PAGE_PICTURE_PATIENT_MS });
+        if (taken === null) return null;
         // A capture is in the display's pixels (two to a CSS px on a Retina display), the boxes here in CSS px.
         const scale = this.#captureScale();
         const image = zoomed === undefined || zoomed.applied === null ? taken : zoomedStill(taken, zoomed, scale);
@@ -11838,9 +12024,8 @@ export class BrowserController {
   /** A picture of the tab's page at its view's size, taken again a frame apart until it is (null if it never is). */
   async #captureAtViewSize(tab: ManagedTab): Promise<NativeImage | null> {
     for (let attempt = 1; ; attempt += 1) {
-      if (tab.view.webContents.isDestroyed()) return null;
-      const image = await tab.view.webContents.capturePage();
-      if (image.isEmpty()) return null;
+      const image = await pictureOf(tab.view.webContents, { within: PAGE_PICTURE_PATIENT_MS });
+      if (image === null) return null;
       const size = image.getSize();
       const scale = this.#captureScale();
       const { width, height } = tab.view.getBounds();
@@ -12653,13 +12838,13 @@ export class BrowserController {
         isShellPageUrl(tab.info.url)
       )
         return null;
+      // A pane with no picture to have — none drawn yet, none in time — simply shows its background: what asked
+      // (the address bar, a menu) comes up over it all the same.
+      const image = await pictureOf(tab.view.webContents);
+      if (image === null) return null;
       try {
-        const image = await tab.view.webContents.capturePage();
-        if (image.isEmpty()) return null;
-        const still = fitStillToView(image, tab.view.getBounds().width);
-        return { tabId, dataUrl: encodeStill(still, format) };
+        return { tabId, dataUrl: encodeStill(fitStillToView(image, tab.view.getBounds().width), format) };
       } catch {
-        // A pane that cannot be captured simply shows its background.
         return null;
       }
     });
@@ -13426,9 +13611,9 @@ export class BrowserController {
     const tab = await this.#ensureLiveTab(tabId);
     await this.#ensureViewport(tab, { drawn: true });
     const image = await this.#withoutAgentGlow(tab, () =>
-      tab.view.webContents.capturePage(),
+      pictureOf(tab.view.webContents, { within: PAGE_PICTURE_PATIENT_MS }),
     );
-    if (image.isEmpty())
+    if (image === null)
       throw new Error(
         "this background tab has not been drawn yet, so there is no picture of it; read it with page_inspect instead",
       );

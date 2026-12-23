@@ -11,7 +11,14 @@ export type UpdateState =
   | { status: "idle"; checkedAt: string | null }
   | { status: "checking" }
   | { status: "up-to-date"; checkedAt: string }
-  | { status: "available"; version: string; releaseDate: string | null; prompt: UpdatePrompt }
+  | {
+      status: "available";
+      version: string;
+      releaseDate: string | null;
+      /** What the release brings, in a sentence, as its feed says it (`updateSummary`); null when the feed says nothing. */
+      summary: string | null;
+      prompt: UpdatePrompt;
+    }
   | { status: "downloading"; version: string; percent: number }
   | { status: "ready"; version: string }
   | { status: "error"; message: string; checkedAt: string | null };
@@ -29,6 +36,62 @@ export function updateVersion(state: UpdateState): string | null {
     default:
       return null;
   }
+}
+
+/** As long as a sentence or two in the update dialog may run; a longer one is cut at a word. */
+export const UPDATE_SUMMARY_MAX = 240;
+
+/**
+ * The sentence the update dialog shows about a release, out of what its feed
+ * carries as release notes (`releaseNotes` in `latest-mac.yml`, written at
+ * build time from `apps/desktop/release-notes/<version>.md`,
+ * docs/releasing.md).
+ *
+ * The feed is read off the network, so nothing about it is taken on trust:
+ * only its first paragraph is kept (a heading over it is passed by), as plain
+ * text on one line, cut at `UPDATE_SUMMARY_MAX`. A feed with a list of notes
+ * (one per version, as some providers give) is answered with the note for
+ * `version` alone. Null when there is nothing to say.
+ */
+export function updateSummary(notes: unknown, version: string): string | null {
+  const text = Array.isArray(notes)
+    ? (notes as unknown[]).map(noteOf).find((entry) => entry !== null && entry.version === version)?.note
+    : notes;
+  if (typeof text !== "string") return null;
+  const paragraph = text
+    .replace(/\r\n?/g, "\n")
+    // Notes written as HTML (a provider's rendering) are read as their text: a heading goes, as a Markdown one does,
+    // and where a block ends a paragraph does — its tags taken for spaces, the title and every paragraph ran together.
+    .replace(/<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi, "\n\n")
+    .replace(/<\/?(?:p|div|ul|ol|blockquote|section|article|pre|table|hr)\b[^>]*>/gi, "\n\n")
+    .replace(/<br\b[^>]*>|<\/(?:li|tr)>/gi, "\n")
+    .replace(/<\/?[a-zA-Z][^>]*>/g, " ")
+    .split(/\n[ \t]*\n/)
+    .map((part) =>
+      part
+        .split("\n")
+        // A heading is the file's title, not the sentence; a list's mark is only its formatting.
+        .filter((line) => !/^\s*#{1,6}\s/.test(line))
+        .map((line) => line.replace(/^\s*[-*•]\s+/, ""))
+        .join(" ")
+        // Markdown's link and emphasis marks, down to the words they dress.
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/\*\*|__|`/g, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .find((part) => part !== "");
+  if (paragraph === undefined) return null;
+  if (paragraph.length <= UPDATE_SUMMARY_MAX) return paragraph;
+  const cut = paragraph.slice(0, UPDATE_SUMMARY_MAX - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > UPDATE_SUMMARY_MAX / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-–—]+$/, "")}…`;
+}
+
+function noteOf(value: unknown): { version: string; note: string } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { version, note } = value as Record<string, unknown>;
+  return typeof version === "string" && typeof note === "string" ? { version, note } : null;
 }
 
 /**

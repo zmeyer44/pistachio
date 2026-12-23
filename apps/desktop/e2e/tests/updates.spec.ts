@@ -20,6 +20,9 @@ import { launchApp } from "./app";
 
 const VERSION = "99.0.0";
 const ARCHIVE = `Pistachio-${VERSION}-arm64-mac.zip`;
+/** What the release brings, as the feed says it: the way electron-builder writes a release-notes file, heading and all. */
+const NOTES = ["# Pistachio 99", "", "Tabs come back faster, and a download", "keeps going when its window is closed.", "", "The long story."];
+const SUMMARY = "Tabs come back faster, and a download keeps going when its window is closed.";
 
 async function serveFeed(): Promise<{ server: Server; url: string; requests: string[] }> {
   const archive = randomBytes(256 * 1024);
@@ -32,6 +35,8 @@ async function serveFeed(): Promise<{ server: Server; url: string; requests: str
     `    size: ${archive.byteLength}`,
     `path: ${ARCHIVE}`,
     `sha512: ${sha512}`,
+    "releaseNotes: |-",
+    ...NOTES.map((line) => `  ${line}`.trimEnd()),
     `releaseDate: '2030-01-01T00:00:00.000Z'`,
     "",
   ].join("\n");
@@ -110,6 +115,8 @@ test("an available update is offered over the page until it is put off", { tag: 
     const prompt = shell.getByTestId("update-prompt");
     await expect(prompt).toHaveAttribute("data-phase", "offer");
     await expect(prompt).toContainText(VERSION);
+    // What the release brings came with the feed: its first paragraph, on one line.
+    await expect(shell.getByTestId("update-prompt-summary")).toHaveText(SUMMARY);
     await expect(shell.getByTestId("update-prompt-later")).toHaveCount(0);
     await shell.getByTestId("update-prompt-tomorrow").click();
     await expect(prompt).toHaveCount(0);
@@ -127,7 +134,7 @@ test("an available update is offered over the page until it is put off", { tag: 
     await checkNow(shell);
     await expect
       .poll(() => shell.evaluate(() => (window as unknown as { pistachio: PistachioApi }).pistachio.getUpdateState()))
-      .toMatchObject({ status: "available", prompt: { due: false, snoozes: 1 } });
+      .toMatchObject({ status: "available", summary: SUMMARY, prompt: { due: false, snoozes: 1 } });
     await expect(shell.getByTestId("update-pill")).toHaveAttribute("data-status", "available");
     await expect(shell.getByTestId("update-prompt")).toHaveCount(0);
 
@@ -139,6 +146,7 @@ test("an available update is offered over the page until it is put off", { tag: 
     shell = await shellReady(app);
     await checkNow(shell);
     await expect(shell.getByTestId("update-prompt")).toHaveAttribute("data-phase", "offer");
+    await expect(shell.getByTestId("update-prompt-summary")).toHaveText(SUMMARY);
     await shell.getByTestId("update-prompt-later").click();
     await expect(shell.getByTestId("update-prompt")).toHaveCount(0);
     await expect
