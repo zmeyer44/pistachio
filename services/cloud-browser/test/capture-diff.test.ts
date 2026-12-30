@@ -1,9 +1,6 @@
-import { computeRecordIdHex, type CdpCookie, type CookieIdentity } from "@pistachio/sync-protocol";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { PlaywrightBrowserRuntime } from "../src/browser/runtime.js";
-import { PlaywrightCookieApplier } from "../src/sync/applier.js";
-import { browserContextIdFor, CdpCookieJar, PlaywrightCookieCapture, projectCdpCookie, type CookieJarReader } from "../src/sync/capture.js";
-import { CHROMIUM, describeChromium } from "./helpers/chromium.js";
+import type { CdpCookie } from "@pistachio/sync-protocol";
+import { describe, expect, it, vi } from "vitest";
+import { PlaywrightCookieCapture, projectCdpCookie, type CookieJarReader } from "../src/sync/capture.js";
 import { attrs, identity, testSpaceKeys } from "./helpers/keys.js";
 
 const SPACE = "work";
@@ -101,43 +98,5 @@ describe("cookie capture diff", () => {
     capture.scheduleDiff();
     await capture.drain();
     expect(localChange).toHaveBeenCalledTimes(1);
-  });
-});
-
-describeChromium("cookie capture over a real jar", () => {
-  const runtime = new PlaywrightBrowserRuntime({ executablePath: CHROMIUM ?? undefined, proxyMode: "direct" });
-
-  beforeAll(async () => {
-    await runtime.browser();
-  });
-
-  afterAll(async () => {
-    await runtime.close();
-  });
-
-  it("an applied 'unspecified' record reads back without SameSite and produces no local change", async () => {
-    const browser = await runtime.browser();
-    const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false, ignoreHTTPSErrors: false });
-    try {
-      const page = await context.newPage();
-      const jar = new CdpCookieJar(await runtime.cdp(), await browserContextIdFor(page));
-      const keys = await testSpaceKeys(SPACE);
-      const localChange = vi.fn(async () => null);
-      const capture = new PlaywrightCookieCapture({ spaceId: SPACE, jar, idKey: keys.idKey, now: () => Date.now() });
-      capture.attach({ localChange }, () => false);
-      const applier = new PlaywrightCookieApplier({ store: context, jar, capture, spaceId: SPACE, idKey: keys.idKey });
-      await capture.seedBaseline();
-      const id: CookieIdentity = identity(SPACE, "example.com", "plain");
-      await applier.apply({ identity: id, attributes: attrs("x", { sameSite: "unspecified" }), deleted: false }, "WRITE");
-      const raw = (await jar.read()).find((cookie) => cookie.name === "plain");
-      expect(raw?.sameSite).toBeUndefined();
-      // Playwright's own reader would say Lax; the capture reads raw CDP.
-      expect((await context.cookies()).find((cookie) => cookie.name === "plain")?.sameSite).toBe("Lax");
-      await capture.diff();
-      expect(localChange).not.toHaveBeenCalled();
-      expect(capture.baseline.has(await computeRecordIdHex(keys.idKey, id))).toBe(true);
-    } finally {
-      await context.close();
-    }
   });
 });

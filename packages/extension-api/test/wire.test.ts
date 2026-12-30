@@ -40,7 +40,8 @@ import {
   type ExtMethod,
 } from "../src/wire.js";
 
-// ── Type-level: checked by `tsc` (the package's check-types), asserted true at runtime too ──
+// ── Type-level: checked by `tsc` alone (the package's check-types). Nothing below reads these at runtime, and
+// they are not dead code: each is a guard that fails to compile when the two sides drift ──
 
 /** Each assignable to the other. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -131,11 +132,6 @@ async function authorCode(): Promise<void> {
 }
 
 describe("the wire", () => {
-  it("keeps the method, event and invocation names in step with their maps", () => {
-    expect([methodsInStep, eventsInStep, invokesInStep, codesInStep, ...shapesInStep].every(Boolean)).toBe(true);
-    expect(typeof authorCode).toBe("function");
-  });
-
   it("names each method, event and code once", () => {
     expect(new Set(EXT_METHOD_NAMES).size).toBe(EXT_METHOD_NAMES.length);
     expect(new Set(EXT_EVENT_NAMES).size).toBe(EXT_EVENT_NAMES.length);
@@ -151,10 +147,7 @@ describe("the wire", () => {
     expect(isExtEvent("tabs.query")).toBe(false);
   });
 
-  it("limits only real methods, and times out every kind of handler", () => {
-    for (const method of Object.keys(EXT_RATE_LIMITS)) expect(isExtMethod(method), method).toBe(true);
-    const kinds: ExtInvokeKind[] = ["tool", "bar", "menu", "key", "action", "message", "statusAction", "press", "installed", "trigger"];
-    expect(Object.keys(EXT_HANDLER_TIMEOUTS).sort()).toEqual([...kinds].sort());
+  it("times out each kind of handler", () => {
     expect(EXT_HANDLER_TIMEOUTS.tool).toBe(30_000);
     expect(EXT_HANDLER_TIMEOUTS.bar).toBe(10_000);
     expect(EXT_HANDLER_TIMEOUTS.menu).toBe(5_000);

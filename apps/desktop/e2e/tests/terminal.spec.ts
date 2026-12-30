@@ -14,7 +14,7 @@
  * nothing of the person's — their .zshrc, their history — is read or written.
  */
 
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -393,8 +393,16 @@ test.describe.serial("terminals", { tag: ["@terminal"] }, () => {
     await selectTerminal(shell, first.tabId);
     await run(shell, first.id, "cd /tmp && echo in-tmp", /^in-tmp$/mu);
     await expect.poll(() => probe(shell, "cwd", first.id)).toBe("/tmp");
-    // (The folder is kept on disk a moment after the shell reports it.)
-    await shell.waitForTimeout(800);
+    await expect
+      .poll(async () => {
+        try {
+          const kept = JSON.parse(await readFile(join(userData, "terminal", "places.json"), "utf8")) as { places?: Record<string, { cwd?: string }> };
+          return kept.places?.[first.id]?.cwd ?? null;
+        } catch {
+          return null;
+        }
+      })
+      .toBe("/tmp");
     await app.close();
     ({ app } = await launchApp({ userData, size: { width: 1440, height: 900 }, env: { SHELL: "/bin/zsh", ZDOTDIR: zdotdir } }));
     shell = await shellReady(app);

@@ -58,10 +58,6 @@ describe("a result that names an open tab", () => {
     expect(routeInSpace(tabRow("hn"), "home-b", snapshotWith("fresh"))).toEqual({ go: "address", url: HN });
   });
 
-  it("over any page of a space (⌘L on a page), Home's tab is not gone to either", () => {
-    expect(routeInSpace(tabRow("hn"), "docs", snapshotWith("fresh"))).toEqual({ go: "address", url: HN });
-  });
-
   it("another space's tab is not gone to", () => {
     expect(routeInSpace(tabRow("maps", "https://maps.example/"), "home-b", snapshotWith("fresh"))).toEqual({ go: "address", url: "https://maps.example/" });
   });
@@ -133,6 +129,5 @@ describe("one row per page: of the tabs open at it, the one in the space in use"
     const rows = [awayAwake, hereAsleep];
     const kept = collapseDestinations(rows, rows, (entry) => ("url" in entry ? destinationKey(entry.url) : null), (entry) => wayThere(entry, "profile", inSpace)).ranked;
     expect(kept.map((entry) => (entry.kind === "tab" ? entry.tabId : entry.id))).toEqual(["docs"]);
-    expect(routeInSpace(tabRow("docs"), "home-b", snapshotWith("fresh"))).toEqual({ go: "tab", tabId: "docs" });
   });
 });

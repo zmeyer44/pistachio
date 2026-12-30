@@ -3,11 +3,12 @@
   "private": true,
   "scripts": {
     "build": "turbo run build",
+    "build:desktop": "turbo run build --filter=@pistachio/desktop",
     "dev": "turbo run dev",
     "dev:ready": "node scripts/dev-ready.mjs",
     "dev:livekit": "node scripts/livekit-dev.mjs",
     "lint": "turbo run lint",
-    "test": "turbo run test --concurrency=1",
+    "test": "turbo run test --concurrency=1 --continue=dependencies-successful",
     "test:e2e": "pnpm --filter @pistachio/desktop test:e2e",
     "test:e2e:web": "pnpm --filter @pistachio/desktop test:e2e:web",
     "test:changed": "node scripts/test-changed.mjs",

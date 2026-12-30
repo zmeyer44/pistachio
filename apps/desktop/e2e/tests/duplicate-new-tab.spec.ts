@@ -10,8 +10,13 @@ function captureShell(app: ElectronApplication, filename: string): Promise<void>
   return captureWindowFrame(app, "duplicate-tab", filename);
 }
 
-async function delayNextTabCapture(app: ElectronApplication, delayMs: number): Promise<void> {
-  await app.evaluate(({ BrowserWindow }, { hashes, delayMs }) => {
+/**
+ * The tab's next picture of itself is held until `releaseTabCapture`: what the palette shows while it waits is then
+ * there to be read for as long as the reading takes. (It was held for 750 ms, and on a busy machine the two reads
+ * that follow took longer: the picture was in and the view down before the test looked, on every full run.)
+ */
+async function holdNextTabCapture(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, { hashes }) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window === undefined) throw new Error("Pistachio window is unavailable");
     const tabView = window.contentView.children.find((child) => {
@@ -22,17 +27,31 @@ async function delayNextTabCapture(app: ElectronApplication, delayMs: number): P
     if (tabView === undefined || !("webContents" in tabView)) throw new Error("No tab view is available");
     const contents = (tabView as WebContentsView).webContents;
     const capturePage = contents.capturePage.bind(contents);
+    const held: { released: boolean; release: (() => void) | null } = { released: false, release: null };
+    (globalThis as { heldTabCapture?: typeof held }).heldTabCapture = held;
     const ownCapturePage = Object.getOwnPropertyDescriptor(contents, "capturePage");
     Object.defineProperty(contents, "capturePage", {
       configurable: true,
       value: async (...args: Parameters<typeof contents.capturePage>) => {
         if (ownCapturePage === undefined) Reflect.deleteProperty(contents, "capturePage");
         else Object.defineProperty(contents, "capturePage", ownCapturePage);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await new Promise<void>((resolve) => {
+          if (held.released) resolve();
+          else held.release = resolve;
+        });
         return capturePage(...args);
       },
     });
-  }, { hashes: CHROME_VIEW_HASHES, delayMs });
+  }, { hashes: CHROME_VIEW_HASHES });
+}
+
+async function releaseTabCapture(app: ElectronApplication): Promise<void> {
+  await app.evaluate(() => {
+    const held = (globalThis as { heldTabCapture?: { released: boolean; release: (() => void) | null } }).heldTabCapture;
+    if (held === undefined) return;
+    held.released = true;
+    held.release?.();
+  });
 }
 
 async function recordNextTabHide(app: ElectronApplication): Promise<void> {
@@ -119,7 +138,10 @@ test.describe.serial("duplicating a tab", { tag: ["@sidebar", "@tabs", "@desk", 
     // Capturing the page still is asynchronous. The address palette must wait
     // invisibly until main has hidden the native tab view, or its entrance
     // starts underneath that view and appears to jump stacking contexts.
-    await delayNextTabCapture(app, 750);
+    // (From a page that is up: the start page sends itself on to another address late in a run, and a
+    // palette opened before its view was shown found none to wait for — one view was the count on no run.)
+    await expect.poll(() => visibleTabViews(app)).toBe(1);
+    await holdNextTabCapture(app);
     await recordNextTabHide(app);
     await observeNextPaneStillPaint(shell);
     await shell.keyboard.press("Meta+L");
@@ -130,6 +152,7 @@ test.describe.serial("duplicating a tab", { tag: ["@sidebar", "@tabs", "@desk", 
       ready: element.hasAttribute("data-ready"),
     }))).toEqual({ opacity: "0", ready: false });
     expect(await visibleTabViews(app)).toBe(1);
+    await releaseTabCapture(app);
     // Once captured, the replacement is decoded and painted under the live
     // native page before main swaps the view out. There is never a blank window.
     await expect(shell.locator('[data-testid="desk-window-page"] img.desk-still')).toHaveCount(1);

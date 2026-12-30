@@ -157,7 +157,6 @@ test("a window coming out, one leaving, and ⌘⌥L lay the desk out as the layo
     await expect.poll(async () => near(await at(budget), leftHalf)).toBe("there");
     await expect.poll(async () => near(await at(invoice), { ...shared, width: sharedW })).toBe("there");
     await expect.poll(async () => near(await at(vendor), { ...shared, x: shared.x + sharedW + GAP, width: sharedW })).toBe("there");
-    await expect(notices.getByTestId("notice-card").filter({ hasText: "beside" })).toHaveCount(0);
     await capture(app, shell, "02-paired.png");
     // ⌃Z, struck in a page: where the rule put it, splitting the budget — and the page never hears it.
     await inPage(urls[3]!, `window.heard = []; addEventListener("keydown", (event) => heard.push(event.key), true); 0`);
@@ -180,7 +179,6 @@ test("a window coming out, one leaving, and ⌘⌥L lay the desk out as the layo
     await settled(shell, app);
     await expect.poll(async () => near(await at(budget), { x: left, y: top, width, height: halfH })).toBe("there");
     await expect.poll(async () => near(await at(vendor), quarter.bottomLeft)).toBe("there");
-    await expect(notices.getByTestId("notice-card").filter({ hasText: "filled the gap" })).toHaveCount(0);
     await capture(app, shell, "04-filled.png");
 
     // ── 3. ⌘⌥L: asked, the budget is the main work and takes the main place (a terminal out too) ─

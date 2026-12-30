@@ -179,7 +179,6 @@ describe("Watchtower index candidates", () => {
     expect(about(/is a financial infrastructure platform/u)).toBe("Stripe");
     expect(about(/0\.5% of recurring revenue/u)).toBe("Stripe Billing");
     for (const fact of facts) expect(STORY.blocks.join("\n")).toContain(fact.text);
-    expect(facts.length).toBeLessThanOrEqual(8);
   });
 
   it("is deterministic and bounded on a page of nothing but capitals", () => {

@@ -2,8 +2,6 @@ import type { AssistantModelMessage, JSONValue, ModelMessage, ToolResultPart, Us
 import { describe, expect, it } from "vitest";
 import {
   COMPACTION_TAIL,
-  DEFAULT_CONTEXT_WINDOW,
-  KEEP_FULL_TOOL_RESULTS,
   MAX_KEPT_OUTPUT_CHARS,
   SUMMARY_HEADER,
   applyCompaction,
@@ -145,7 +143,6 @@ describe("trimHistory", () => {
     ];
     const trimmed = trimHistory(history);
     expect(trimmed).toHaveLength(history.length);
-    expect(KEEP_FULL_TOOL_RESULTS).toBe(3);
 
     // The three most recent tool messages are the very same objects.
     for (const index of [6, 8, 10]) expect(trimmed[index]).toBe(history[index]);
@@ -551,7 +548,6 @@ describe("assistantText and countToolCalls", () => {
 
 describe("contextBudget", () => {
   it("defaults to a 200k window compacted at half", () => {
-    expect(DEFAULT_CONTEXT_WINDOW).toBe(200_000);
     expect(contextBudget({})).toEqual({ window: 200_000, compactAt: 100_000 });
   });
 

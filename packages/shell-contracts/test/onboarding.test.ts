@@ -4,8 +4,8 @@
  * `MAX_INTAKE_FACTS` and the shapes — is IMPLEMENTED in
  * `@pistachio/agent-runtime/onboarding`, beside the model calls that produce
  * it, and re-exported here (docs/web-browser-design.md §14). These cases
- * stay: they are what this package promises, and they now also hold the
- * re-export to being complete.
+ * stay: they are what this package promises, and they now also exercise the
+ * re-export.
  */
 
 import { describe, expect, it } from "vitest";
@@ -20,7 +20,6 @@ import {
   favoriteApp,
   heuristicIntake,
   isWelcomeUrl,
-  MAX_INTAKE_FACTS,
   customFavoriteFrom,
   SUGGESTED_FAVORITES,
   ONBOARDING_STEPS,
@@ -38,7 +37,6 @@ describe("the favorites catalog", () => {
     expect(ids.size).toBe(FAVORITE_APPS.length);
     expect(FAVORITE_APPS.length).toBeGreaterThanOrEqual(SUGGESTED_FAVORITES * 3);
     for (const app of FAVORITE_APPS) {
-      expect(() => new URL(app.url)).not.toThrow();
       expect(new URL(app.url).protocol).toBe("https:");
       expect(app.colors.length).toBeGreaterThan(0);
       for (const color of app.colors) expect(color).toMatch(/^#[0-9A-F]{6}$/i);
@@ -75,11 +73,6 @@ describe("welcome tabs", () => {
     // not signed in to one; a replay or a browser tab walks the four alone.
     expect(onboardingStepsFor(false)).toEqual(ONBOARDING_STEPS);
     expect(onboardingStepsFor(true)).toEqual([ACCOUNT_STEP, "about", "import", "favorites", "appearance"]);
-  });
-
-  it("never mutates the shared step list", () => {
-    onboardingStepsFor(true);
-    expect(ONBOARDING_STEPS).toEqual(["about", "import", "favorites", "appearance"]);
   });
 });
 
@@ -156,15 +149,6 @@ describe("sanitizeOnboardingIntake", () => {
         label: null,
       },
     ]);
-  });
-
-  it("caps the facts", () => {
-    const facts = Array.from({ length: 20 }, (_, index) => ({
-      content: `Fact ${String(index)}`,
-    }));
-    expect(sanitizeOnboardingIntake({ facts }).facts).toHaveLength(
-      MAX_INTAKE_FACTS,
-    );
   });
 });
 

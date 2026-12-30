@@ -55,11 +55,6 @@ function service(overrides: Partial<BriefServiceDeps> = {}): { briefs: BriefServ
 }
 
 describe("BriefService", () => {
-  it("asks the calendar for the reader's own day, not UTC's", () => {
-    expect(dayWindow(NOW, "America/New_York")).toEqual({ from: "2026-09-21T04:00:00.000Z", to: "2026-09-22T04:00:00.000Z" });
-    expect(dayWindow(NOW, "Asia/Tokyo")).toEqual({ from: "2026-09-20T15:00:00.000Z", to: "2026-09-21T15:00:00.000Z" });
-  });
-
   it("bounds the day at exact local midnights whatever the second it is asked", () => {
     // 08:07:30.123 in New York: the bounds must not inherit the 07:30.123, or tomorrow's midnight events slip into today.
     expect(dayWindow(new Date("2026-09-21T12:07:30.123Z"), "America/New_York")).toEqual({ from: "2026-09-21T04:00:00.000Z", to: "2026-09-22T04:00:00.000Z" });

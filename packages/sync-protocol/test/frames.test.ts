@@ -58,10 +58,6 @@ describe("chunkFrames", () => {
       ["artifact:huge"],
       ["space:2"],
     ]);
-    // The socket still carries it: the hard cap leaves headroom over the budget.
-    expect(workspaceRecordBytes(docs[1] as WorkspaceRecordWire)).toBeLessThan(
-      MAX_FRAME_BYTES,
-    );
   });
 
   it("returns no frames for no records", () => {

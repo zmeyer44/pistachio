@@ -12,7 +12,7 @@ Don't run tests after every change or feature. Run them only when necessary — 
   - `--dry --explain` prints the plan and which area each changed file fell into.
   - `--files a,b --dry` answers "what would changing these run?".
   - `--unit` or `--e2e` runs one half; `--base <ref>` measures against another ref.
-- **Before merging, or when asked for a full run:** `pnpm test` (all unit tests, one package at a time, about two minutes) and `pnpm test:e2e` (the whole desktop e2e suite, about ten minutes). The web app's and the cloud's specs (`@web`, in the same folder for now) are `pnpm test:e2e:web`, about twelve minutes — each boots the cloud services and a cold Next.js build; run them before merging web or cloud changes (`test:changed` picks them for those paths). A change to a hub file — `browser-controller.ts`, main's `index.ts`, the preloads, the shell's `store.ts` or `App.tsx` — is only smoke-tested by `test:changed`, so it especially needs the full run.
+- **Before merging, or when asked for a full run:** `pnpm test` (all unit tests, one package at a time, about two minutes) and `pnpm test:e2e` (the whole desktop e2e suite, about 35 minutes: it runs on one worker). The web app's and the cloud's specs (`@web`, in the same folder for now) are `pnpm test:e2e:web`, about twelve minutes — each boots the cloud services and a cold Next.js build; run them before merging web or cloud changes (`test:changed` picks them for those paths). A change to a hub file — `browser-controller.ts`, main's `index.ts`, the preloads, the shell's `store.ts` or `App.tsx` — is only smoke-tested by `test:changed`, so it especially needs the full run.
 - **One area by hand:** `pnpm test:e2e -- --grep @desk` (any tag below).
 
 ### E2E areas
@@ -33,3 +33,5 @@ Tags: `@desk @sidebar @tabs @address @home @glance @agent @settings @onboarding 
 ### Known environment failures
 
 Tests that need native window focus fail while the macOS screen is locked (`ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked`): the tab switcher, keyboard hand-off, fullscreen, the scheduled brief, and the desk's mask and dock-menu focus checks. Rerun a failure alone before treating it as a regression; the real cursor resting over the window can also disturb drag tests.
+
+A busy Mac fails tests too, and not the same ones twice: at a load a few times the core count (several agents building and testing at once is enough), Electron launches and ten-second waits time out in specs the change never touched, and the whole suite takes 50 minutes instead of 35. An e2e run prints the screen's state and the load at its top and its foot (`apps/desktop/e2e/run-conditions.mjs`); read those lines before a failure. One full run at a time on a machine: two only make each other fail. If the run says the Mac was busy, rerun what failed once it is quiet (`uptime`) before comparing against `main`.

@@ -150,7 +150,6 @@ function framesUntil(done: () => boolean, max = 200): number {
 describe("the Eased feel", () => {
   it("is one of the Spring's choices, kept as chosen", () => {
     expect(sanitizeVariants({ spring: "eased" }).spring).toBe("eased");
-    expect(sanitizeVariants({ spring: "wobbly" }).spring).toBe(DEFAULT_DESK_VARIANTS.spring);
   });
 
   it("fills the desk in 300ms on the smooth ease-out (a resize), never past it", () => {

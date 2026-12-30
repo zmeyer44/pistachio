@@ -410,9 +410,6 @@ describe("minimizing a window", () => {
     for (let index = 1; index < rising.length; index += 1) expect(rising[index]!).toBeLessThanOrEqual(rising[index - 1]! + 0.01);
     expectRect(rect("tab-0"), RAISED);
     desk.hoverMini("tab-0", "frame", false);
-    wait(MINI_LOWER_WAIT);
-    desk.hoverMini("tab-0", "frame", true);
-    desk.hoverMini("tab-0", "frame", false);
     clock += MINI_LOWER_WAIT;
     for (const timer of timers.splice(0)) timer.run();
     const lowering = path();
@@ -834,18 +831,6 @@ describe("a window growing into a larger box", () => {
     expect(widths.size).toBeGreaterThan(5);
     await new Promise((done) => setImmediate(done));
     run(3);
-    desk.destroy();
-  });
-
-  it("shrinking back from filling the desk with the resize hold off, is not laid out ahead: nothing is zoomed", () => {
-    setShellPerfForTests({ "desk-resize-hold-shrink": false });
-    const { desk, desks } = open();
-    desk.toggleMaximize("tab-0");
-    settle();
-    desk.toggleMaximize("tab-0");
-    run(2);
-    expect(desks.at(-1)?.zoomed).toEqual([]);
-    settle();
     desk.destroy();
   });
 

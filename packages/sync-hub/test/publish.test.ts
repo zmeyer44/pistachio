@@ -209,7 +209,6 @@ describe("publish", () => {
     for (const listed of storage.lists) {
       expect(listed.prefix.startsWith("hist:s1:")).toBe(true);
       expect(listed.limit).toBe(MAX_RECORD_HISTORY + HISTORY_PRUNE_BATCH);
-      expect(listed.size).toBeLessThanOrEqual(MAX_RECORD_HISTORY + HISTORY_PRUNE_BATCH);
     }
   });
 

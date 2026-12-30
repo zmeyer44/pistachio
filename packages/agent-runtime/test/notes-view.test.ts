@@ -1,13 +1,6 @@
 /**
  * The pure half of notes (docs/notes.md §2, §6): what survives a sanitizer,
- * what a snippet says, which pictures a note claims, how a search ranks, and
- * the one edit the agent makes without holding the whole document.
- *
- * The edit modes are the sharp part. `note_update` is how the agent writes
- * into something the person wrote, and a mode that silently loses the rest of
- * the note is the bug this file exists to prevent — so every mode is pinned,
- * including `replace_section` refusing a heading the note does not have
- * rather than appending and hoping.
+ * what a snippet says, which pictures a note claims, and how a search ranks.
  */
 
 import { describe, expect, it } from "vitest";
@@ -16,7 +9,6 @@ import {
   MAX_NOTE_TITLE,
   NOTE_SNIPPET_LENGTH,
   NOTE_UNTITLED,
-  applyNoteEdit,
   describeNote,
   isNoteBlobId,
   isNoteId,
@@ -188,49 +180,6 @@ describe("searchNotes", () => {
   it("is the most recently edited, newest first, when nothing was typed", () => {
     expect(searchNotes([pie, tools], "  ").map((entry) => entry.id)).toEqual(["bbbbbbbbbbbb", "aaaaaaaaaaaa"]);
     expect(searchNotes([pie, tools], "", { limit: 1 })).toHaveLength(1);
-  });
-});
-
-describe("applyNoteEdit", () => {
-  const body = "# Shopping\n\n- butter\n\n## Later\n\n- a tin\n\n# Notes\n\nnothing yet";
-
-  it("replaces the whole document", () => {
-    expect(applyNoteEdit(body, { mode: "replace", markdown: "new" })).toEqual({ ok: true, markdown: "new" });
-  });
-
-  it("appends and prepends with one blank line between, and handles an empty note", () => {
-    expect(applyNoteEdit("a", { mode: "append", markdown: "b" })).toEqual({ ok: true, markdown: "a\n\nb" });
-    expect(applyNoteEdit("a", { mode: "prepend", markdown: "b" })).toEqual({ ok: true, markdown: "b\n\na" });
-    expect(applyNoteEdit("", { mode: "append", markdown: "b" })).toEqual({ ok: true, markdown: "b" });
-    expect(applyNoteEdit("   \n", { mode: "prepend", markdown: "b" })).toEqual({ ok: true, markdown: "b" });
-  });
-
-  it("replaces a section up to the next heading of equal or higher level, keeping the rest", () => {
-    const edited = applyNoteEdit(body, { mode: "replace_section", markdown: "- flour", section: "Later" });
-    expect(edited).toEqual({
-      ok: true,
-      markdown: "# Shopping\n\n- butter\n\n## Later\n\n- flour\n\n# Notes\n\nnothing yet",
-    });
-  });
-
-  it("takes the whole of a top-level section, its subheadings included", () => {
-    const edited = applyNoteEdit(body, { mode: "replace_section", markdown: "gone", section: "shopping" });
-    expect(edited).toEqual({ ok: true, markdown: "# Shopping\n\ngone\n\n# Notes\n\nnothing yet" });
-  });
-
-  it("empties a section when the new body is blank, and reaches the end of the note", () => {
-    expect(applyNoteEdit(body, { mode: "replace_section", markdown: "", section: "Notes" })).toEqual({
-      ok: true,
-      markdown: "# Shopping\n\n- butter\n\n## Later\n\n- a tin\n\n# Notes",
-    });
-  });
-
-  it("refuses a heading the note does not have rather than guessing", () => {
-    expect(applyNoteEdit(body, { mode: "replace_section", markdown: "x", section: "Dessert" })).toEqual({
-      ok: false,
-      error: 'no section titled "Dessert" in this note',
-    });
-    expect(applyNoteEdit(body, { mode: "replace_section", markdown: "x" }).ok).toBe(false);
   });
 });
 

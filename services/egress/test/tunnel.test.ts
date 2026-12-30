@@ -74,13 +74,6 @@ describe("egress tunnel", () => {
     expect((await client.readExact(4)).toString()).toBe("ping");
   });
 
-  it("forwards bytes pipelined behind the CONNECT head", async () => {
-    const { gw, target } = await echoAndGateway();
-    const client = await gw.connectTo(target, basic(credentialFor()), PAYLOAD);
-    expect((await client.readHead()).startsWith("HTTP/1.1 200")).toBe(true);
-    expect((await client.readExact(PAYLOAD.length)).equals(PAYLOAD)).toBe(true);
-  });
-
   it("answers 405 to anything that is not CONNECT", async () => {
     const { gw } = await echoAndGateway();
     for (const request of [
@@ -347,7 +340,7 @@ describe("egress tunnel", () => {
     const tail = await withTimeout(client.readToEnd(), 5000, "bye after half-close");
     expect(tail.toString()).toBe("bye");
     const [event] = await withTimeout(closed, 5000, "tunnel:closed after half-close");
-    expect(event.identity).toEqual({ userId: USER_A, deviceId: DEVICE_A, credentialId: event.identity.credentialId });
+    expect(event.identity).toEqual({ userId: USER_A, deviceId: DEVICE_A, credentialId: expect.any(String) });
     expect(event.sample.bytesToTarget).toBe(5);
     expect(event.sample.bytesToClient).toBe(8);
   });

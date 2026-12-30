@@ -208,22 +208,15 @@ test.describe.serial("the sidebar layout", { tag: ["@sidebar", "@settings"] }, (
     // on top and the chrome's other controls as rows below. Hovering it shows
     // the menu; moving away hides it again.
     await expect(sidebar.getByTestId("sidebar-menu-button")).toBeVisible();
-    await expect(sidebar.getByTestId("split-toggle")).toHaveCount(0);
     await sidebar.getByTestId("sidebar-menu-button").hover();
     const footerMenu = sidebar.getByTestId("sidebar-menu");
     await expect(footerMenu).toBeVisible();
     await expect(footerMenu.getByTestId("sidebar-menu-profile")).toBeVisible();
-    await expect(footerMenu.getByTestId("split-toggle")).toHaveCount(0);
     await expect(footerMenu.getByTestId("agent-panel-toggle")).toBeVisible();
     await expect(footerMenu.getByTestId("reminders-button")).toBeVisible();
     await expect(footerMenu.getByTestId("settings-button")).toBeVisible();
     await sidebar.getByTestId("sidebar-address").hover();
     await expect(footerMenu).toHaveCount(0);
-
-    // No split view on the desktop: the desk lays windows side by side instead.
-    await shell.evaluate(() => (window as unknown as { pistachio: PistachioApi }).pistachio.setSplit("vertical"));
-    await expect(shell.getByTestId("secondary-pane")).toHaveCount(0);
-    expect(await shell.evaluate(async () => (await (window as unknown as { pistachio: PistachioApi }).pistachio.getSnapshot()).splitMode)).toBe("single");
 
     // The list's "New tab" row does what ⌘T does on the desk: a new tab on
     // the home page (an address, here), out as the window in use — on a Home

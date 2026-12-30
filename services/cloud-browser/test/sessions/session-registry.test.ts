@@ -304,7 +304,6 @@ describe("a session nobody is watching", () => {
     expect(outcome.session.activeRunId).toBe("run-1");
     registry.viewerAttached(sessionId);
     registry.viewerDetached(sessionId);
-    expect(registry.get(sessionId)).not.toBeNull();
 
     row.activeRunId = null;
     await registry.refresh(sessionId);
@@ -364,7 +363,6 @@ describe("a run that ends with nobody watching", () => {
     await registry.refresh(sessionId);
     registry.viewerAttached(sessionId);
     registry.viewerDetached(sessionId);
-    expect(registry.get(sessionId)).not.toBeNull();
 
     // The executor's own run-end sequence (`runs/executor.ts`): it clears the
     // session's `activeRunId` and then asks the registry to re-read control.

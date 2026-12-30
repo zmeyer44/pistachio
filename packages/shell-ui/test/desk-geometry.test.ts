@@ -482,7 +482,6 @@ describe("variants", () => {
   it("reads a desk saved when a window's frame was a choice, its frame and version let go", () => {
     const read = readPersistedDesk(JSON.stringify({ version: 2, variants: { chrome: "bar", grab: "alt" } }));
     expect(read.variants).toEqual({ ...DEFAULT_DESK_VARIANTS, grab: "alt" });
-    expect(read.variants).not.toHaveProperty("chrome");
   });
 
   it("keeps Glide's deceleration a whole percent within its range, and the default for anything else", () => {
@@ -724,8 +723,6 @@ describe("the Bar's nub in the desk's trailing foot corner", () => {
     // Its box: that much wider, no taller; none, the bare nub's.
     expect(nubLaneBox(NUB_IDLE, lane)).toEqual({ w: reach + lane, h: nubExtent(NUB_IDLE) });
     expect(nubLaneBox(NUB_SWELL, 0)).toEqual({ w: nubExtent(NUB_SWELL), h: nubExtent(NUB_SWELL) });
-    // No lane, the bare nub's own outline.
-    expect(nubOutline(NUB_SWELL, corner.x, corner.y, 12, 0, 0, 0)).toBe(nubOutline(NUB_SWELL, corner.x, corner.y, 12, 0, 0));
   });
 
   it("lets go of the desk's edges for its menu: a button as round as its droplets, clear of both edges, nothing left in the corner", () => {

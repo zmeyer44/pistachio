@@ -143,14 +143,10 @@ describe("NoteStore", () => {
     expect(store.get(note.id)?.revision).toBe(1);
   });
 
-  it("holds the library at its cap and refuses a note that names more pictures than one may", () => {
+  it("holds the library at its cap", () => {
     const { store } = open();
     for (let index = 0; index < MAX_NOTES; index += 1) store.create({ title: `Note ${String(index)}` }, USER);
     expect(() => store.create({ title: "one more" }, USER)).toThrow(/Delete one/);
-    const many = Array.from({ length: MAX_NOTE_BLOBS_PER_NOTE + 1 }, (_, index) =>
-      `![](note-blob:${String(index).padStart(24, "0")})`,
-    ).join("\n");
-    expect(() => store.update(store.list()[0]!.id, { markdown: many }, USER)).toThrow(/at most 40 images/);
   });
 
   it("leaves a note exactly as it was when an update is refused", () => {

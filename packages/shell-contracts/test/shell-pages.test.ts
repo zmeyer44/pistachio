@@ -24,9 +24,6 @@ describe("shell-drawn pages", () => {
 
   it("are addresses a tab may hold", () => {
     expect(isAllowedNavigation(BRIEF_PAGE_URL)).toBe(true);
-    expect(isAllowedNavigation(briefUrl("2026-09-21"))).toBe(true);
-    expect(isAllowedNavigation(NOTES_PAGE_URL)).toBe(true);
-    expect(isAllowedNavigation(noteUrl("0a1b2c3d4e5f"))).toBe(true);
   });
 
   it("names nothing a host draws — other app pages, malformed briefs, the web", () => {

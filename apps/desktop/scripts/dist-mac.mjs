@@ -12,9 +12,14 @@
  * feed (latest-mac.yml, `releaseNotes`), which is where installed apps read
  * it from. The file is named by its version so a release can never go out
  * with the last one's sentence.
+ *
+ * Signing runs through scripts/codesign-retry/codesign, put first on PATH
+ * here: Apple's timestamp server drops a request now and then, and without a
+ * second try that one request costs the whole build (the file says more).
+ * Each retry is noted in dist/codesign-retry.log.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { delimiter, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -50,6 +55,13 @@ if (existsSync(notes) && readFileSync(notes, "utf8").trim() !== "") {
   );
 }
 
+mkdirSync(resolve(appDirectory, "dist"), { recursive: true });
+const env = {
+  ...process.env,
+  PATH: [resolve(appDirectory, "scripts/codesign-retry"), process.env.PATH].join(delimiter),
+  CODESIGN_RETRY_LOG: process.env.CODESIGN_RETRY_LOG ?? resolve(appDirectory, "dist/codesign-retry.log"),
+};
+
 const cli = resolve(appDirectory, "node_modules/electron-builder/cli.js");
-const result = spawnSync(process.execPath, [cli, ...args], { cwd: appDirectory, stdio: "inherit" });
+const result = spawnSync(process.execPath, [cli, ...args], { cwd: appDirectory, stdio: "inherit", env });
 process.exit(result.status ?? 1);

@@ -647,7 +647,7 @@ test.describe.serial("a space's desk, from its first window on", { tag: ["@desk"
     await capture(app, shell, "72-seams-gutter-moved.png");
   });
 
-  test("the More card holds the arrangements, with keyboard shortcuts struck in a page or the shell, and Glide's deceleration — and no way out", async () => {
+  test("the More card holds the arrangements, with keyboard shortcuts struck in a page or the shell, and Glide's deceleration", async () => {
     test.setTimeout(60_000);
     const trio = [ids[0]!, ids[1]!, added];
     const boxes = async (): Promise<Box[]> => Promise.all(trio.map((tabId) => box(shell, windowSelector(tabId))));
@@ -702,8 +702,6 @@ test.describe.serial("a space's desk, from its first window on", { tag: ["@desk"
     await expect(shell.getByTestId("desk-variant-physics")).toHaveAttribute("data-value", "glide");
     await expect(deceleration.locator('input[type="range"]')).toBeEnabled();
 
-    // ── 5. And no way out: the desk is the browser (docs/spaces.md) — the card has no Leave ─
-    await expect(shell.getByTestId("desk-leave")).toHaveCount(0);
     await awayFromDock();
     await expect(shell.getByTestId("desk-more-card")).toHaveCount(0);
   });
@@ -1013,7 +1011,6 @@ test.describe.serial("the sidebar as the desk's dock", { tag: ["@desk", "@sideba
     await expect.poll(() => lifecycleOf(sleeper), { timeout: 15_000 }).toBe("live");
     expect((await snapshot(shell)).activeTabId).toBe(inUse);
     await settled(shell, app);
-    await expect(shell.getByText("click to wake")).toHaveCount(0);
     await expect(shell.locator(windowSelector(sleeper)).getByText("Waking…")).toHaveCount(0);
     await capture(app, shell, "75-desk-woken.png");
 
@@ -1880,13 +1877,12 @@ test.describe.serial("passing the desk between a Profile's spaces", { tag: ["@de
       await expect(menu).toHaveCount(0);
     };
 
-    // ── 1. A tab not out: out onto the desk, then the sidebar's own entries, with no split view ─
+    // ── 1. A tab not out: out onto the desk, then the sidebar's own entries ─────
     await menuOn(rowSelector(a1));
     await expect(item("Open on the desk")).toBeVisible();
     for (const name of ["Pin tab", "Add to favorites", "Remove from “Research”", "New space with this tab", "Add to “Regions”", "Duplicate tab", "Suspend tab", "Close tab"]) {
       await expect(item(name)).toBeVisible();
     }
-    await expect(menu.getByRole("menuitem", { name: /split/i })).toHaveCount(0);
     await expect(item("Collapse into the sidebar")).toHaveCount(0);
     await capture(app, shell, "58-row-tab-menu.png");
     await choose("Open on the desk");
@@ -1975,8 +1971,6 @@ test.describe.serial("passing the desk between a Profile's spaces", { tag: ["@de
     }
     // (A space is a tile on the desktop, with no rows of its own to keep open.)
     await expect(item("Keep open")).toHaveCount(0);
-    // (No split view on the desktop, and nothing to open it as: the desk is its space's own.)
-    await expect(menu.getByRole("menuitem", { name: /split|as desk/i })).toHaveCount(0);
     // Under the menu the pages are down; the window in use shows the picture main took of it, never a blank.
     await expect(shell.locator(`${windowSelector(copy)} [data-testid="desk-window-page"] img.desk-still`)).toHaveCount(1);
     await capture(app, shell, "59-row-group-menu.png");

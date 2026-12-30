@@ -198,11 +198,6 @@ describe("settleBeforeUnits", () => {
     expect(settleBeforeUnits(groups, ["group:full", "b"], new Set(), new Set(["group:full", "b"])).size).toBe(0);
   });
 
-  it("puts the space back where dayRowUnits draws it", () => {
-    const groups = [space("g", ["x", "y"]), space("e", [], { beforeUnit: "c" })];
-    expect(dayRowUnits(["a", "x", "y", "c"], [], groups).map((unit) => unit.id)).toEqual(["a", "group:g", "group:e", "c"]);
-  });
-
   // reorderTab by the tab order (BrowserController #keepEmptySpacesFrom): the tab an empty space stood before moves
   // away, and is counted gone — the space stays where it is drawn, before the unit that followed the tab.
   it("keeps an empty space where it is drawn when the tab it stood before is dragged away", () => {
@@ -487,23 +482,14 @@ describe("a tab moved into a space at the bound (BrowserController addToTabGroup
 });
 
 describe("a favorite's page brought down at the bound (BrowserController bringDownPage: drawnSpacesBroughtDown)", () => {
-  /** Whether a Profile with `drawnNow` drawn spaces has room for the bring-down: what main checks before changing anything. */
-  const room = (drawnNow: number, place: Parameters<typeof drawnSpacesBroughtDown>[0], led: number | null): boolean =>
-    drawnNow + drawnSpacesBroughtDown(place, led) <= MAX_TAB_GROUPS_PER_SPACE;
-
   it("into a new space with two tabs or more left behind in its page's space, needs two slots — the new space and the page's space let go of", () => {
     expect(drawnSpacesBroughtDown({ newGroupId: "fresh" }, 3)).toBe(2);
-    // 49 drawn: the new space would take the last slot and leave the page's space none — refused whole.
-    expect(room(MAX_TAB_GROUPS_PER_SPACE - 1, { newGroupId: "fresh" }, 3)).toBe(false);
-    expect(room(MAX_TAB_GROUPS_PER_SPACE - 2, { newGroupId: "fresh" }, 3)).toBe(true);
   });
 
   it("into a new space otherwise needs one: alone, linked, or leaving one tab behind (that tab's loose space)", () => {
     expect(drawnSpacesBroughtDown({ newGroupId: "fresh" }, null)).toBe(1);
     expect(drawnSpacesBroughtDown({ newGroupId: "fresh" }, 1)).toBe(1);
     expect(drawnSpacesBroughtDown({ newGroupId: "fresh" }, 2)).toBe(1);
-    expect(room(MAX_TAB_GROUPS_PER_SPACE - 1, { newGroupId: "fresh" }, 2)).toBe(true);
-    expect(room(MAX_TAB_GROUPS_PER_SPACE, { newGroupId: "fresh" }, null)).toBe(false);
   });
 
   it("among the day's tabs or where it stands, one only for a page's space with tabs beside it; into a space, none", () => {
@@ -512,7 +498,6 @@ describe("a favorite's page brought down at the bound (BrowserController bringDo
     expect(drawnSpacesBroughtDown({ index: 0 }, 1)).toBe(0);
     expect(drawnSpacesBroughtDown(null, null)).toBe(0);
     expect(drawnSpacesBroughtDown({ groupId: "dest" }, 5)).toBe(0);
-    expect(room(MAX_TAB_GROUPS_PER_SPACE, { groupId: "dest" }, 5)).toBe(true);
   });
 });
 

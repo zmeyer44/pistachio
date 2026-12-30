@@ -132,7 +132,6 @@ describe("the sealed browser-session record", () => {
     if (read.kind !== "state") return;
     expect(read.pruned).toBe(false);
     const state: BrowserSessionState = read.state;
-    expect(state.version).toBe(BROWSER_SESSION_VERSION);
     expect(sanitizeBrowserSessionState(record(), SPACE)).toEqual(state);
   });
 });

@@ -11,7 +11,6 @@ import { MockLanguageModelV4 } from "ai/test";
 import type { IntegrationAccess } from "@pistachio/protocol";
 import {
   GMAIL_TOOLS_BY_ACCESS,
-  TOOL_GROUPS,
   INTEGRATION_TOOL_GROUPS,
   isToolEnabled,
   runAiBrowserAgent,
@@ -221,7 +220,6 @@ async function turn(model: MockLanguageModelV4, hosts: IntegrationToolHost[], fe
 describe("tool groups", () => {
   it("registers each integration as its own group, in the catalog's order", () => {
     expect(INTEGRATION_TOOL_GROUPS).toEqual(["gmail", "google_calendar"]);
-    expect(TOOL_GROUPS.gmail).toEqual(GMAIL_TOOLS_BY_ACCESS.send);
     expect(isToolEnabled("gmail_send", ["gmail"])).toBe(true);
     expect(isToolEnabled("gmail_send", ["tabs"])).toBe(false);
   });

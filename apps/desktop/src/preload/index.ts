@@ -390,6 +390,7 @@ const api: PistachioApi = {
     ipcRenderer.on(IPC.deskNotchChanged, handler);
     return () => ipcRenderer.removeListener(IPC.deskNotchChanged, handler);
   },
+  deskNotchDrawn: () => ipcRenderer.send(IPC.deskNotchDrawn),
   sendDeskNotchInput: (input: DeskNotchInput) => ipcRenderer.send(IPC.deskNotchInput, input),
   onDeskNotchInput(listener) {
     const handler = (_event: Electron.IpcRendererEvent, input: unknown): void => {

@@ -29,7 +29,8 @@ function setup() {
     get shown() {
       return shown;
     },
-    webContents: { isDestroyed: () => false, isFocused: () => false, send: () => log.push("view hears") },
+    isFocused: () => false,
+    send: () => log.push("view hears"),
     setSlot: (next: ContentBounds | null) => (slot = next),
     setShown: (next: boolean) => (shown = next),
     raise: () => undefined,

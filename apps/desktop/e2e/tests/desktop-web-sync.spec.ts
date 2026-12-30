@@ -99,8 +99,6 @@ test("desktop signup hands its active tab and signed-in session to a fresh web b
     await shell.getByTestId("onboarding-primary").click();
     await expect(wizard).toHaveCount(0, { timeout: 30_000 });
     console.info("[handoff] Desktop onboarding complete");
-    await expect(shell.getByTestId("linked-controls")).toHaveCount(0);
-    await expect(shell.getByTestId("streamed-pane-frame")).toHaveCount(0);
 
     const address = await openNewTab(shell);
     await address.fill(`${siteUrl}/login`);
@@ -142,8 +140,6 @@ test("desktop signup hands its active tab and signed-in session to a fresh web b
     await expect.poll(() => cloudState()?.scrollY).toBe(500);
     expect(await native<string>("window.testInstance")).toBe(originalInstance);
     expect(await native<string>("document.querySelector('textarea').value")).toBe("This draft started in native Electron.");
-    await expect(shell.getByTestId("streamed-pane-frame")).toHaveCount(0);
-    await expect(shell.getByTestId("linked-controls")).toHaveCount(0);
     await web.screenshot({ path: testInfo.outputPath("native-session-on-web.png") });
     const image = await desktop.evaluate(async ({ webContents }, url) => {
       const page = webContents.getAllWebContents().find(contents => contents.getURL() === url);

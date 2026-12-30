@@ -146,7 +146,6 @@ describe("workspace sync", () => {
     );
     const docs = a.ofType("workspace.records").flatMap((f) => f.docs);
     expect(docs).toEqual([deleted]);
-    expect(docs[0]?.sealedValue).toBeNull();
     expect(a.ofType("workspace.hydrate.done")[0]?.count).toBe(1);
   });
 

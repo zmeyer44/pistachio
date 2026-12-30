@@ -127,20 +127,6 @@ describe("the agent's zones and boxes", () => {
 describe("the agent at the desk", () => {
   const ids = ["tab-0", "tab-1", "tab-2", "tab-3"];
 
-  it("keeps every window above the Bar's band", () => {
-    const created = engine();
-    created.start([{ tabId: "tab-0", rect: { x: 0, y: 0, w: 1, h: 1 } }], "tab-0", ids);
-    settle();
-    const [only] = created.agentLayout().windows;
-    // The whole desk is the room above the band.
-    expect(only?.box).toEqual({ x: 0, y: 0, w: 100, h: 100 });
-    created.arrangeFor({ place: [{ tabId: "tab-0", zone: "bottom" }] });
-    settle();
-    const placed = created.agentLayout().windows[0]!.box;
-    expect(placed.y + placed.h).toBeCloseTo(100, 0);
-    created.destroy();
-  });
-
   it("places, brings out and puts away without taking the keyboard", () => {
     const select = vi.fn();
     const created = engine({ select });

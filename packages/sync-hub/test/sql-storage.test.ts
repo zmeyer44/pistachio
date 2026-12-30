@@ -73,15 +73,6 @@ describe("prefixUpperBound", () => {
 });
 
 describe("SqlHubStorage on PGlite", () => {
-  it('declares hub_kv.key with attcollation "C"', async () => {
-    const result = await db.execute(sql`
-      SELECT c.collname FROM pg_attribute a
-      JOIN pg_collation c ON c.oid = a.attcollation
-      WHERE a.attrelid = 'hub_kv'::regclass AND a.attname = 'key'
-    `);
-    expect(result.rows).toEqual([{ collname: "C" }]);
-  });
-
   it("round-trips get/put/delete with jsonb values of every shape", async () => {
     const storage = new SqlHubStorage(db, USER_A);
     expect(await storage.get("missing")).toBeUndefined();

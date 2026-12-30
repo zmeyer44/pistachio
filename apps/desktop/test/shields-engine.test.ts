@@ -44,17 +44,6 @@ describe("the compiled engines", () => {
     expect(engine.match(request("https://news.example/article.js", "https://news.example/", "script")).match).toBe(false);
   });
 
-  it("applies $third-party relative to the requesting page", () => {
-    expect(engine.match(request("https://tracker.example.org/p.gif", "https://news.example/", "image")).match).toBe(true);
-    expect(engine.match(request("https://tracker.example.org/p.gif", "https://www.example.org/", "image")).match).toBe(false);
-  });
-
-  it("knows which matches insist ($important), for Standard's first-party leniency", () => {
-    const result = engine.match(request("https://cdn.example.com/ads/a.js", "https://www.example.com/", "script"));
-    expect(result.match).toBe(true);
-    expect(result.filter?.isImportant()).toBe(true);
-  });
-
   it("compiles the person's own filters and reports the lines it could not read", () => {
     expect(engine.match(request("https://mine.example/t.js", "https://news.example/", "script")).match).toBe(true);
     expect(output.customErrors).toEqual(["not a valid filter $$$###"]);

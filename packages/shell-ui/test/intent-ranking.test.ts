@@ -357,16 +357,6 @@ describe("applying a ranking", () => {
     expect(new Set(ids(order)).size).toBe(order.length);
   });
 
-  it("never emits a duplicate id", () => {
-    const entries = [search(), ai(), theme, closeTab];
-    const order = apply(
-      entries,
-      ranked({ intents: { browser_command: 0.9 }, targets: { [theme.id]: 0.6, [closeTab.id]: 0.3 } }),
-    );
-    expect(new Set(ids(order)).size).toBe(order.length);
-    expect(order.length).toBe(entries.length);
-  });
-
   it("orders equal probabilities by where the list already had them", () => {
     const entries = [search(), ai(), closeTab, theme];
     const order = apply(

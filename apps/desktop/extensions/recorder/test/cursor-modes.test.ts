@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { BAKED_CURSOR_LOCKED_MODES, CURSOR_LOCK_NOTE, cursorModeAvailable, cursorSpecAllowed, hideIdleAvailable } from "../src/lib/cursor-modes.js";
+import { CURSOR_LOCK_NOTE, cursorModeAvailable, cursorSpecAllowed, hideIdleAvailable } from "../src/lib/cursor-modes.js";
 
 describe("the cursor settings a baked cursor locks", () => {
   it("lock Smooth, Glide and Hidden, and Hide when idle, while the system cursor is in the pixels; nothing otherwise", () => {
-    expect(BAKED_CURSOR_LOCKED_MODES).toEqual(["smooth", "glide", "hidden"]);
     for (const mode of ["natural", "smooth", "glide", "hidden"] as const) expect(cursorModeAvailable(mode, false), mode).toBe(true);
     expect(cursorModeAvailable("natural", true)).toBe(true);
     expect(cursorModeAvailable("smooth", true)).toBe(false);

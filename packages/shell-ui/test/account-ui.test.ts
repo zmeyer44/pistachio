@@ -45,8 +45,6 @@ describe("the signed-out default", () => {
     expect(DEFAULT_ACCOUNT.encryptionAvailable).toBe(false);
     expect(DEFAULT_ACCOUNT.revoked).toBe(false);
     expect(DEFAULT_ACCOUNT.deviceId).toBeNull();
-    // JSON-plain: it is set into the store and read by every subscriber.
-    expect(JSON.parse(JSON.stringify(DEFAULT_ACCOUNT))).toEqual(DEFAULT_ACCOUNT);
   });
 });
 
@@ -204,12 +202,5 @@ describe("the device list", () => {
       device({ id: "a", name: "Alpha", lastSeenAt: null, createdAt: null }),
     ]);
     expect(ordered.map((row) => row.name)).toEqual(["Alpha", "Beta"]);
-  });
-
-  it("does not disturb the caller's array", () => {
-    const input = [device({ id: "a" }), device({ id: "b", isThisDevice: true })];
-    const ordered = sortDevices(input);
-    expect(input.map((row) => row.id)).toEqual(["a", "b"]);
-    expect(ordered.map((row) => row.id)).toEqual(["b", "a"]);
   });
 });

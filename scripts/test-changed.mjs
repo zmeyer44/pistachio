@@ -188,7 +188,8 @@ if (wantE2e) {
     if (dry) {
       run("pnpm", [...playwright, "--list"], DESKTOP);
     } else {
-      if (!flag("--no-build")) status ||= run("pnpm", ["build"], DESKTOP);
+      // Through turbo, so a build of sources that have not changed is read back from its cache.
+      if (!flag("--no-build")) status ||= run("pnpm", ["exec", "turbo", "run", "build", "--filter=@pistachio/desktop", "--output-logs=new-only"], ROOT);
       if (status === 0) status ||= run("pnpm", playwright, DESKTOP);
     }
   }

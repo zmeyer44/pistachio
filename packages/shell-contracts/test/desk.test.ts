@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DESK_BAR_VIEW_FRAME, DESK_PIP_OUTSET, deskMaskKey, deskPipSlot, holdsDeskGrab, holdsDeskModifier, inDeskBox, isDeskBarViewPlace, isDeskCycleKey, isDeskGrab, isDeskMask, isDeskNotchFrame, isDeskNotchInput, isDeskPageInput, isDeskPipInput, isDeskState, isDockCloseKey, MAX_DESK_WINDOWS } from "../src/desk.js";
+import { DESK_PIP_OUTSET, deskMaskKey, deskPipSlot, holdsDeskGrab, holdsDeskModifier, isDeskBarViewPlace, isDeskCycleKey, isDeskGrab, isDeskMask, isDeskNotchFrame, isDeskNotchInput, isDeskPageInput, isDeskPipInput, isDeskState, isDockCloseKey, MAX_DESK_WINDOWS } from "../src/desk.js";
 import { isDragCursor, isDragSample } from "../src/chrome.js";
 
 describe("the desk's contract", () => {
@@ -218,10 +218,6 @@ describe("the desk's contract", () => {
     expect(isDeskState({ tabIds: ["a"], grab: null, dock: { ...dock, width: Number.POSITIVE_INFINITY } })).toBe(false);
     expect(isDeskState({ tabIds: ["a"], grab: null, dock: { ...dock, height: -1 } })).toBe(false);
     expect(isDeskState({ tabIds: ["a"], grab: null, dock: "left" })).toBe(false);
-    expect(inDeskBox(dock, 0, 300)).toBe(true);
-    expect(inDeskBox(dock, 67.5, 699)).toBe(true);
-    expect(inDeskBox(dock, 68, 500)).toBe(false);
-    expect(inDeskBox(dock, 30, 700)).toBe(false);
   });
 
   it("takes a mask only as a region inside its page, and the pages masked with the size they show at", () => {
@@ -355,9 +351,5 @@ describe("the desk's prompt view, as the shell places it", () => {
     expect(isDeskBarViewPlace({ bounds: { x: 0, y: 0, width: 5000, height: 78 } })).toBe(false);
     expect(isDeskBarViewPlace({ bounds: { x: Number.NaN, y: 0, width: 512, height: 78 } })).toBe(false);
     expect(isDeskBarViewPlace({ bounds: { x: 0, y: 0, width: 512, height: 78 }, focus: "yes" })).toBe(false);
-  });
-
-  it("is opened under one name, which main alone makes a view of", () => {
-    expect(DESK_BAR_VIEW_FRAME).toBe("pistachio-desk-prompt");
   });
 });

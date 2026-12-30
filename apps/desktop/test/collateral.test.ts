@@ -88,10 +88,6 @@ describe("collateralFor", () => {
     const other = cookie({ name: "other", domain: ".github.com" });
     expect(collateralFor(target, [cookie(), other])).toEqual([]);
   });
-
-  it("returns nothing when only the target exists", () => {
-    expect(collateralFor(identity(), [cookie()])).toEqual([]);
-  });
 });
 
 describe("lostCollateral", () => {

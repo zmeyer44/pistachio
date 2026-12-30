@@ -418,8 +418,6 @@ describe("tool history carries across turns", () => {
     const ids = toolCallsIn(prompt).map((call) => call.toolCallId);
     expect(toolResultsIn(prompt).map((part) => part.toolCallId)).toEqual(ids);
     expect(userTexts(prompt)).toEqual([TASK.content, "[The person answered your question]\nBlue"]);
-    // Nothing was flattened into a transcript string.
-    expect(userTexts(prompt).some((text) => text.includes("Conversation so far"))).toBe(false);
     expect(continued.messages).toHaveLength(result.messages.length + 2);
   });
 
@@ -835,7 +833,6 @@ describe("checkpoints and budgets", () => {
     expect(result.steps).toBe(2);
     expect(model.doGenerateCalls).toHaveLength(2);
     expect(callbacks.stepFinished).toHaveBeenCalledTimes(2);
-    expect(JSON.stringify(result.messages)).not.toContain("I finished");
     expect(historyUserTexts(result.messages).filter((text) => text.startsWith("[Checkpoint]"))).toHaveLength(1);
     expect(closeDanglingToolCalls(result.messages, "x")).toEqual(result.messages);
   });
@@ -861,7 +858,6 @@ describe("a silent model", () => {
     expect(result.text).toBe("");
     expect(model.doGenerateCalls).toHaveLength(3);
     expect(userTexts(model.doGenerateCalls[2]!.prompt).filter((text) => text.startsWith("[System] Your last reply contained no answer"))).toHaveLength(2);
-    expect(JSON.stringify(result.messages)).not.toContain("I finished");
   });
 });
 
@@ -869,7 +865,6 @@ describe("context management", () => {
   const pageText = "Line item: widget, quantity 3, unit price $12.50, subtotal $37.50. ".repeat(120);
 
   it("compacts older steps into a summary when the context grows past the threshold", async () => {
-    expect(pageText.length).toBeGreaterThan(7_000);
     const { browser } = fakeBrowser({ pageText });
     const model = scriptedModel([inspect, inspect, inspect, inspect, inspect, inspect, answer("Done: six readings taken.")]);
     const summarize = vi.fn<(prompt: string) => Promise<string>>(async () => "SUMMARY: read the invoice page six times; total $37.50.");

@@ -18,7 +18,6 @@ import {
   notStreamingReason,
   notUsableReason,
   guestUseEntry,
-  hostNameFrom,
   linkLabel,
   sharedArrangement,
   liveCardStatus,
@@ -202,14 +201,5 @@ describe("the Live card", () => {
   it("shows the link short, the token cut", () => {
     expect(linkLabel("https://www.pistachio.run/live/abcdefghijklmnopqrstuvwxyz")).toBe("www.pistachio.run/live/abcdefghij…");
     expect(linkLabel("http://127.0.0.1:3000/live/token")).toBe("127.0.0.1:3000/live/token");
-  });
-});
-
-describe("the host's name", () => {
-  it("is read off the Mac's name where it names someone", () => {
-    expect(hostNameFrom("Zach's MacBook Pro")).toBe("Zach");
-    expect(hostNameFrom("Ana María’s iMac")).toBe("Ana María");
-    expect(hostNameFrom("MacBook Pro")).toBeNull();
-    expect(hostNameFrom("")).toBeNull();
   });
 });

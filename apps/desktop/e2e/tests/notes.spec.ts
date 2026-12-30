@@ -18,7 +18,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { IPC, type PistachioApi } from "@pistachio/shell-contracts/ipc";
-import { NOTES_PAGE_URL } from "@pistachio/shell-contracts/notes";
 import { shellReady } from "./windows";
 import { launchApp } from "./app";
 import { windowInUse } from "./desk-harness";
@@ -184,7 +183,6 @@ test("notes: a new note by shortcut, written, pictured, kept, and listed", { tag
 
     const open = await tabs(shell);
     expect(open.some((tab) => tab.url === noteUrl)).toBe(true);
-    expect(open.some((tab) => tab.url.startsWith(NOTES_PAGE_URL))).toBe(true);
 
     // A title keeps to its text as the window's width changes: written in a
     // narrow window until it wraps, then the window widened — one line again,
@@ -198,7 +196,6 @@ test("notes: a new note by shortcut, written, pictured, kept, and listed", { tag
     for (let word = 0; word < 60 && (await titleFit(shell)).height < oneLine * 1.5; word += 1) await shell.keyboard.type(" I");
     expect((await titleFit(shell)).height).toBeGreaterThan(oneLine * 1.5);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900));
-    await expect.poll(async () => (await titleFit(shell)).needed).toBe(oneLine);
     await expect.poll(() => titleFit(shell)).toEqual({ height: oneLine, needed: oneLine });
     await captureShell(app, "07-title-widened.png");
   } finally {

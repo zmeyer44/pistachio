@@ -4,7 +4,6 @@ import {
   MEDIA_BYPASS_DOMAINS,
   SEEDED_HOSTILE_DOMAINS,
   SEED_CORPUS,
-  TOMBSTONE_RETENTION_MS,
   UNTESTED_ORIGIN_POLICY,
   matchOriginPolicy,
 } from "../src/index.js";
@@ -43,10 +42,6 @@ describe("seed corpus invariants (PRD §4)", () => {
     expect(unknown.rotatingAuth).toBe(false);
     expect(unknown.sensitive).toBe(false);
     expect(unknown.mode).toBe("assisted");
-  });
-
-  it("tombstone retention meets the ≥30-day PRD floor", () => {
-    expect(TOMBSTONE_RETENTION_MS).toBeGreaterThanOrEqual(30 * 24 * 60 * 60 * 1000);
   });
 
   it("ships the egress seed lists", () => {

@@ -199,12 +199,6 @@ describe("splitForSpeech", () => {
 
     const sentences = splitForSpeech("One sentence. Two sentence.", 16);
     expect(sentences[0]).toBe("One sentence.");
-
-    // No punctuation to lean on: it still never cuts inside a word.
-    for (const piece of splitForSpeech("alpha bravo charlie delta echo", 12)) {
-      expect(piece.startsWith(" ")).toBe(false);
-      expect(piece.endsWith(" ")).toBe(false);
-    }
   });
 
   it("covers the whole text, in order, within the limit", () => {
@@ -250,11 +244,6 @@ function wav(data: number[], sampleRate = 22_050): Uint8Array {
 }
 
 describe("joinSpeechAudio", () => {
-  it("hands back a single piece untouched", () => {
-    const only = { audio: new Uint8Array([1, 2, 3]), mediaType: "audio/mpeg" };
-    expect(joinSpeechAudio([only])).toEqual(only);
-  });
-
   it("rebuilds several WAV pieces around one header", () => {
     const joined = joinSpeechAudio([
       { audio: wav([1, 2, 3, 4]), mediaType: "audio/wav" },

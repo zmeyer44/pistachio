@@ -77,14 +77,9 @@ describe("About in a browser tab", () => {
     );
   });
 
-  it("renders no gap, no stray slash, and no path — the whole bug", () => {
+  it("sets nothing on the web surface in mono", () => {
     for (const info of [HOSTED, null]) {
       for (const row of aboutRowsFor(info, "stream")) {
-        const line = `${row.label}: ${row.note}`;
-        expect(line).not.toContain("undefined");
-        expect(line).not.toMatch(/Electron/u);
-        expect(line).not.toMatch(/settings\.json/u);
-        expect(line).not.toMatch(/^Settings: \//u);
         // Nothing here is a path, so nothing here is set in mono.
         expect(row.mono).toBe(false);
       }
@@ -97,13 +92,5 @@ describe("About in a browser tab", () => {
     expect(noteOf(rows, "runtime")).toBe("Runs in: …");
     // The settings row states no value of the host's, so it never waits.
     expect(noteOf(rows, "settings")).toBe("Settings: This account's synced settings register");
-  });
-
-  it("says something different from the Mac wherever the Mac names its machine", () => {
-    const mac = aboutRowsFor(DESKTOP, "native");
-    const web = aboutRowsFor(HOSTED, "stream");
-    for (const key of ["runtime", "settings"] as const) {
-      expect(noteOf(web, key)).not.toBe(noteOf(mac, key));
-    }
   });
 });

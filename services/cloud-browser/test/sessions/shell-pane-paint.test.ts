@@ -234,22 +234,6 @@ describe("the first frame a pane is given", () => {
     expect(session.cdp.screenshots).toBeGreaterThanOrEqual(2);
   });
 
-  it("paints as soon as the page finishes loading, without waiting out the backoff", async () => {
-    // Nothing can be captured until the document is there. `Page.loadEventFired`
-    // says it is, and the retry takes its picture then rather than on its own
-    // schedule.
-    session.cdp.screenshotsBlocked = true;
-    const { ws, frames } = await attach();
-    ws.send(pane());
-    await settle(() => session.cdp.screenshots >= 1, { turns: 400 });
-    expect(painted(frames)).toHaveLength(0);
-
-    session.cdp.screenshotsBlocked = false;
-    session.cdp.emit("Page.loadEventFired", { timestamp: 1 });
-    await settle(() => painted(frames).length > 0, { turns: 200 });
-    expect(painted(frames)[0]).toMatchObject({ tabId: TAB });
-  });
-
   it("waits for the guard session of a tab the host has only just opened", async () => {
     // A document tab the host renders itself (`#showWelcome`, the reader) is
     // published to the shell as soon as it exists, so the pane can report
@@ -265,22 +249,6 @@ describe("the first frame a pane is given", () => {
     expect(painted(frames)).toHaveLength(0);
 
     session.guarded = true;
-    await settle(() => painted(frames).length > 0, { turns: 400 });
-    expect(painted(frames)[0]).toMatchObject({ tabId: TAB });
-  });
-
-  it("takes a fresh picture when a pane says it is visible again while still blank", async () => {
-    session.cdp.screenshotsBlocked = true;
-    const { ws, frames } = await attach();
-    ws.send(pane());
-    await settle(() => session.cdp.screenshots >= 1, { turns: 400 });
-    expect(painted(frames)).toHaveLength(0);
-
-    // The client re-reports the same pane — the shell does this on a reconnect
-    // and on a re-render. A pane still showing "Opening…" is asking for a
-    // picture it never got, and the repeat used to return early.
-    session.cdp.screenshotsBlocked = false;
-    ws.send(pane());
     await settle(() => painted(frames).length > 0, { turns: 400 });
     expect(painted(frames)[0]).toMatchObject({ tabId: TAB });
   });

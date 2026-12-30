@@ -117,9 +117,6 @@ test.describe.serial("local apps", { tag: ["@address"] }, () => {
     // The bar's own scan is answered in a moment; give it that, so "absent" is not "not yet".
     await shell.waitForTimeout(400);
     await expect(shell.getByTestId("local-tray")).toHaveCount(0);
-    await input.fill("5173");
-    await shell.waitForTimeout(200);
-    await expect(shell.getByTestId("local-tray")).toHaveCount(0);
     await shell.keyboard.press("Escape");
 
     // Steered to a row, then servers start: the bar's next look finds them,

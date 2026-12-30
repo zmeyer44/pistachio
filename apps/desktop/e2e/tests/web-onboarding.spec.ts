@@ -121,8 +121,6 @@ test("a new web account walks the first run and lands in a furnished Space", { t
     await expect(wizard).not.toContainText("this Mac");
     // Four steps, not five: the account step a Mac opens on is never shown
     // here, because the person signed in on the way to this page (§14).
-    await expect(wizard).toHaveAttribute("data-step", "about");
-    await expect(page.getByTestId("onboarding-account")).toHaveCount(0);
     await expect(page.getByTestId("onboarding-rail")).toContainText("Step 1 of 4");
     // Nothing native to raise the chrome over, so the reveal is honest at once.
     await expect(page.getByTestId("onboarding-ready")).toHaveAttribute("data-ready", "");
@@ -172,9 +170,9 @@ test("a new web account walks the first run and lands in a furnished Space", { t
     await expect(primary).toBeEnabled();
     await expect(page.getByTestId("onboarding-skip")).toHaveCount(0);
     // Each step fades in on `key={step}`; the screenshot is this step's record,
-    // so it waits for the stage rather than catching it mid-fade.
+    // so it waits for the stage, and `animations: "disabled"` runs the fade to
+    // its end rather than catching it midway.
     await expect(page.getByTestId("onboarding-import-web-body")).toBeVisible();
-    await page.waitForTimeout(600);
     await page.screenshot({ path: `${SCREENSHOTS}/04-import-web.png`, fullPage: true, animations: "disabled" });
     await primary.click();
 

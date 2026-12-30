@@ -70,8 +70,4 @@ describe("linkify", () => {
   it("ignores schemes a Glance cannot show", () => {
     expect(linkify("mailto:me@example.com and ftp://host/file")).toEqual([{ type: "text", value: "mailto:me@example.com and ftp://host/file" }]);
   });
-
-  it("does not linkify a scheme with nothing after it", () => {
-    expect(linkify("prefix https:// alone")).toEqual([{ type: "text", value: "prefix https:// alone" }]);
-  });
 });

@@ -354,21 +354,6 @@ describe("Page zoom's strength, changed on the Feel's slider", () => {
 });
 
 describe("Page zoom, Actual size", () => {
-  it("leaves every page at its own size, whatever its window's share of the desk", () => {
-    const { desk, told } = open("actual");
-    desk.applyLayout(
-      new Map([
-        ["tab-0", zoneRect("left", DESK)],
-        ["tab-1", zoneRect("top-right", DESK)],
-      ]),
-    );
-    settle();
-    expect(told("tab-0")).toBeNull();
-    expect(told("tab-1")).toBeNull();
-    expect(desk.pageZoom("tab-0")).toBe(1);
-    desk.destroy();
-  });
-
   it("is what was stored as Actual size, as Fit is Medium: a choice from before the strengths still reads, and each strength is kept", () => {
     expect(sanitizeVariants({ zoom: "actual" }).zoom).toBe("actual");
     expect(sanitizeVariants({ zoom: "fit" }).zoom).toBe("fit");

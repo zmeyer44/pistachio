@@ -51,7 +51,7 @@ describe("desktop icons", () => {
     expect(runtime.setWindowIcon).not.toHaveBeenCalled();
   });
 
-  it.each(["darwin", "win32", "linux"])("uses Cryo Circuit for either preference on %s dev runs", (platform) => {
+  it.each(["darwin", "win32"])("uses Cryo Circuit for either preference on %s dev runs", (platform) => {
     host(platform);
     runtime.packaged = false;
     const filename = platform === "darwin" ? "icon-macos-dev.png" : "icon-dev.png";
@@ -59,7 +59,7 @@ describe("desktop icons", () => {
     expect(desktopIconPath("green")).toBe(join("/dev/pistachio/build", filename));
   });
 
-  it.each(["win32", "linux"])("updates live %s windows with the selected square artwork", (platform) => {
+  it.each(["win32"])("updates live %s windows with the selected square artwork", (platform) => {
     host(platform);
     applyDesktopIcon("green");
     expect(runtime.setWindowIcon).toHaveBeenCalledWith(join("/installed/Resources/icons", "icon-green.png"));

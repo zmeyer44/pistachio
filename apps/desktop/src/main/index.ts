@@ -432,6 +432,14 @@ let noticeLayer: NoticeLayer | null = null;
  * shell's Bar, which grows from there as if the pointer were on it.
  */
 let notchLayer: ChromeOverlayView | null = null;
+/**
+ * Whether the notch view's page has drawn the nub (its word, IPC.deskNotchDrawn): the view is on screen only once it
+ * has. Its page is some half a second in mounting — longer since it shares a renderer with the other eight — and a
+ * view put up over a live page before then was an empty box in the page's corner: no nub, and a press there taken by
+ * nothing (0.0.59; a tab restored at launch has its page before the nub's has mounted). Not yet again whenever its
+ * page loads anew: brought back after its renderer died, or given a renderer of its own.
+ */
+let notchDrawn = false;
 let deskNotch: DeskNotchFrame | null = null;
 /** deskNotch as the shell sent it (JSON), to know the same frame again (perfFlag "skip-repeat-nub-frames"). */
 let deskNotchText = "";
@@ -555,10 +563,14 @@ function applyDeskNotch(): void {
   if (layer === null) return;
   // Raised as it comes up (the tab views raise it again as they change), not on every word from the shell: the nub
   // swells under the pointer, and a view re-added there would lose the pointer it has and say it had gone.
-  const rising = deskNotch !== null && !layer.onScreen;
+  // (As it would stand, not as it is on screen: it is kept off the screen until its page has the nub to show —
+  // notchDrawn — and takes its place among the views meanwhile, so a notice that comes up before the nub is drawn
+  // lies over it as it always has.)
+  const rising = deskNotch !== null && !layer.stands;
   layer.setSlot(deskNotch?.bounds ?? null);
   layer.setVeiled(shellState.veiled);
   layer.setShown(deskNotch !== null);
+  layer.setWaiting(!notchDrawn);
   if (rising) raiseDeskLayer(layer);
   // The pill's buttons above the nub: their own view, where the shell says they stand — just under the nub's, which
   // it reaches down behind (they come up out of the nub), so the nub's keeps the pointer over its own box.
@@ -3092,6 +3104,18 @@ async function createWindow(): Promise<void> {
     ...sharedHost,
   });
   notchLayer = notchView;
+  // A page of its own, and that page loaded anew, has drawn nothing yet: the view comes off the screen until it has.
+  notchDrawn = false;
+  notchView.withContents((contents) => {
+    const undrawn = (): void => {
+      if (!notchDrawn || notchLayer !== notchView) return;
+      notchDrawn = false;
+      applyDeskNotch();
+    };
+    undrawn();
+    contents.on("did-navigate", undrawn);
+    contents.on("render-process-gone", undrawn);
+  });
   const notchButtonsView = new ChromeOverlayView(window, {
     id: "notch-buttons",
     preload,
@@ -3708,6 +3732,7 @@ async function createWindow(): Promise<void> {
     barView.destroy();
     if (deskBarView === barView) deskBarView = null;
     notchLayer = null;
+    notchDrawn = false;
     notchButtonsLayer = null;
     notchFanLayer = null;
     deskNotch = null;
@@ -5021,6 +5046,11 @@ function installIpc(): void {
   });
   // (The nub's picture reads the nub it paints, which it keeps while the view is away.)
   ipcMain.handle(IPC.deskNotchGet, (event) => (deskGlass !== null && event.sender.id === deskGlass.picture?.id ? deskGlass.frame : deskNotchFor(chromeViewOf(event.sender))));
+  ipcMain.on(IPC.deskNotchDrawn, (event) => {
+    if (notchLayer === null || !notchLayer.owns(event.sender) || notchDrawn) return;
+    notchDrawn = true;
+    applyDeskNotch();
+  });
   ipcMain.on(IPC.deskNotchInput, (event, input: unknown) => {
     const from = chromeViewOf(event.sender);
     if ((from !== "notch" && from !== "notch-buttons" && from !== "notch-fan") || !isDeskNotchInput(input)) return;

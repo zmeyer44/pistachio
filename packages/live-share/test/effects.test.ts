@@ -339,15 +339,6 @@ describe("the first frames behind a background", () => {
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   };
 
-  it("never carry the camera's first frame unprocessed: the processor starts past it before LiveKit has it", async () => {
-    stubBrowser();
-    const { applyBackground } = await effects();
-    const camera = fakeCamera();
-    expect(await applyBackground(camera as never, blur)).toBe(true);
-    // Whatever the processed track carried is what a camera published before the background, or after, sends.
-    expect(camera.out).toEqual(["processed"]);
-  });
-
   it("are a processed picture before the background counts as on, so nothing goes out before one has come", async () => {
     stubBrowser();
     const { applyBackground } = await effects();

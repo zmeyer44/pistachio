@@ -139,8 +139,6 @@ test.describe.serial("a desk window's frame: its buttons' tooltips, and its page
     await expect.poll(tabUrl).toBe(article);
 
     await choose("desk-page-reload");
-    await expect.poll(tabUrl).toBe(article);
-    await expect(win()).toHaveCount(1);
   });
 
   test("reader view: the window's article stripped to its prose, and back to the page", async () => {

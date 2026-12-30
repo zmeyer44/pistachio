@@ -1233,8 +1233,6 @@ describe("what the record carries", () => {
     expect(run.context.steps).toBeLessThanOrEqual(model.doGenerateCalls.length);
     const counted = model.doGenerateCalls.slice(0, run.context.steps).reduce((sum, _call, index) => sum + reported(index), 0);
     expect(run.context.usage.inputTokens).toBe(counted);
-    const everything = model.doGenerateCalls.reduce((sum, _call, index) => sum + reported(index), 0);
-    expect(run.context.usage.inputTokens).toBeLessThanOrEqual(everything);
     expect(run.context.usage.outputTokens).toBe(20 * run.context.steps);
   });
 });

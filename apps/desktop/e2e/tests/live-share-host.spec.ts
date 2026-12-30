@@ -299,7 +299,8 @@ test.describe.serial("live share: hosting a space in a real room", { tag: ["@sha
     await app?.close();
     await browser?.close();
     await guestSite?.close();
-    await new Promise((done) => site?.close(done));
+    // (Set up skipped or cut short — no livekit-server — there is no site: without the check this never ended.)
+    if (site !== undefined) await new Promise((done) => site.close(done));
     await control?.close();
     await livekit?.stop();
   });

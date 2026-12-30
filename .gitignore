@@ -16,6 +16,8 @@ node_modules
 coverage
 apps/desktop/e2e/screenshots/
 apps/desktop/e2e/test-results/
+apps/desktop/e2e/.state-*/
+apps/desktop/test-results/
 
 # Turbo
 .turbo

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Follow, FOLLOW_RETRY_MS, FOLLOW_TRIES, type FollowHooks, type FollowTarget } from "../src/engine/follow.js";
 
 interface Feed {
@@ -161,7 +161,5 @@ describe("the follow: the tab in front is the one recorded", () => {
     r.follow.want(target("c"));
     await settle();
     expect(r.opens).toHaveLength(1);
-    const close = vi.fn();
-    void close;
   });
 });

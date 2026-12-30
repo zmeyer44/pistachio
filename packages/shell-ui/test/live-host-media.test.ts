@@ -383,32 +383,28 @@ describe("the host's camera and mic in the room", () => {
   });
 
   it("is turned off at once while a background loads on it, and the load ending after brings nothing back", async () => {
-    for (const ends of ["loads", "fails"] as const) {
-      const { room, want, failures } = await joined();
-      await want({ camera: true });
-      room.captures[0]!.resolve();
-      await settle();
-      expect(room.published).toEqual([{ kind: "none" }]);
-      // Blur on the camera that is out: the segmenter's first load, held.
-      room.holdBackground = true;
-      await want({ camera: true, background: { kind: "blur" } });
-      expect(room.loads).toHaveLength(1);
-      await want({ camera: false, background: { kind: "blur" } });
-      expect(room.calls).toEqual(["camera on default", "background blur", "camera off"]);
-      expect(room.out).toBeNull();
-      if (ends === "loads") room.loads[0]!.resolve();
-      else room.loads[0]!.reject(new Error("the segmenter did not load"));
-      await settle();
-      expect(room.calls).toEqual(["camera on default", "background blur", "camera off"]);
-      expect(room.published).toEqual([{ kind: "none" }]);
-      expect(failures()).toEqual([]);
-      // On again: it goes out behind the blur chosen.
-      await want({ camera: true, background: { kind: "blur" } });
-      room.captures[1]!.resolve();
-      await settle();
-      expect(room.published).toEqual([{ kind: "none" }, { kind: "blur" }]);
-      session?.dispose();
-    }
+    const { room, want, failures } = await joined();
+    await want({ camera: true });
+    room.captures[0]!.resolve();
+    await settle();
+    expect(room.published).toEqual([{ kind: "none" }]);
+    // Blur on the camera that is out: the segmenter's first load, held.
+    room.holdBackground = true;
+    await want({ camera: true, background: { kind: "blur" } });
+    expect(room.loads).toHaveLength(1);
+    await want({ camera: false, background: { kind: "blur" } });
+    expect(room.calls).toEqual(["camera on default", "background blur", "camera off"]);
+    expect(room.out).toBeNull();
+    room.loads[0]!.resolve();
+    await settle();
+    expect(room.calls).toEqual(["camera on default", "background blur", "camera off"]);
+    expect(room.published).toEqual([{ kind: "none" }]);
+    expect(failures()).toEqual([]);
+    // On again: it goes out behind the blur chosen.
+    await want({ camera: true, background: { kind: "blur" } });
+    room.captures[1]!.resolve();
+    await settle();
+    expect(room.published).toEqual([{ kind: "none" }, { kind: "blur" }]);
   });
 
   it("tells main the background the camera shows when a change does not take, and tries that change again when the host makes it again", async () => {

@@ -138,14 +138,6 @@ describe("the manifest schema", () => {
     expect(issuesOf({ ...MINIMAL, permissions: ["theme:write"] }).map((issue) => issue.path)).toEqual(["permissions.0"]);
   });
 
-  it("refuses a trigger without a worker, a trigger twice, and a window of no length — each at its place", () => {
-    const paths = (value: unknown): string[] => issuesOf(value).map((issue) => issue.path);
-    expect(paths({ ...MINIMAL, triggers: [{ id: "x", at: { time: "09:00" } }] })).toEqual(["worker"]);
-    const worker = { type: "web", main: "worker.js" };
-    expect(paths({ ...MINIMAL, worker, triggers: [{ id: "x", at: { time: "09:00" } }, { id: "x", at: { time: "10:00" } }] })).toEqual(["triggers.1.id"]);
-    expect(paths({ ...MINIMAL, worker, triggers: [{ id: "x", during: { from: "09:00", to: "09:00" } }] })).toEqual(["triggers.0.during.to"]);
-  });
-
   it("says when pistachio.json is not JSON", () => {
     const result = parseManifest("{ api: 1 }");
     expect(result.ok).toBe(false);

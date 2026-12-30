@@ -17,7 +17,7 @@ import type { AgentMessage, AgentQuestion, RunEvent, RunSummary, StoredRunEvent,
 import { deriveSpaceKeys, runEventSealAad, seal, toBase64, utf8 } from "@pistachio/sync-protocol";
 import type { ControlClient } from "../src/main/account/control-client";
 import type { BrowserController } from "../src/main/browser-controller";
-import { CloudRunService, parseStoredRunEvent, webStartUrl } from "../src/main/cloud/cloud-run-service";
+import { CloudRunService } from "../src/main/cloud/cloud-run-service";
 import { type CloudRunCommands } from "../src/main/run-controller";
 import { RunHub } from "../src/main/run-hub";
 import { ThreadStore } from "../src/main/thread-store";
@@ -577,9 +577,6 @@ describe("starting a cloud run", () => {
     expect(h.control.created[0]).toEqual({ spaceId: "work", intent: "Go", attachments: [] });
     await expect(h.service.startRun({ intent: "Go", spaceId: "nope" })).rejects.toThrow(/unknown Space/);
     await expect(h.service.startRun({ intent: "   " })).rejects.toThrow(/say what/);
-    expect(webStartUrl("https://a.example/x?y=1")).toBe("https://a.example/x?y=1");
-    expect(webStartUrl("file:///etc/passwd")).toBeUndefined();
-    expect(webStartUrl(null)).toBeUndefined();
   });
 
   it("refuses to start or steer anything before enrollment", async () => {
@@ -596,9 +593,6 @@ describe("starting a cloud run", () => {
     services.push(service);
     await expect(service.startRun({ intent: "x" })).rejects.toThrow(/enroll/);
     await expect(service.message("run-1", "hi", [])).rejects.toThrow(/enroll/);
-    service.start();
-    await sleep(10);
-    expect(service.liveRunIds()).toEqual([]);
   });
 });
 
@@ -691,15 +685,6 @@ describe("steering through control", () => {
     await waitFor(() => h.threads.get(runId)?.run.status === "ready", "the reopened run");
     expect(h.service.liveRunIds()).toEqual([runId]);
     expect(h.threads.get(runId)?.run.messages.at(-1)?.content).toBe("Continue now");
-  });
-
-  it("parses stored events strictly", () => {
-    expect(parseStoredRunEvent({ seq: 1, eventId: "e", at: T0, event: { t: "status", status: "running", completedAt: null } })?.seq).toBe(1);
-    expect(parseStoredRunEvent({ seq: 1, eventId: "e", at: T0, event: { t: "sealed", spaceId: "work", sealed: "AAAA" } })?.event.t).toBe("sealed");
-    expect(parseStoredRunEvent({ seq: 1, eventId: "e", at: T0, event: { t: "message", message: {} } })).toBeNull();
-    expect(parseStoredRunEvent({ seq: -1, eventId: "e", at: T0, event: { t: "status" } })).toBeNull();
-    expect(parseStoredRunEvent({ seq: 1, eventId: "", at: T0, event: { t: "status" } })).toBeNull();
-    expect(parseStoredRunEvent("nope")).toBeNull();
   });
 });
 

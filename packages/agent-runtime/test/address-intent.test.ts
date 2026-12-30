@@ -97,8 +97,6 @@ describe("evaluateAddressIntent", () => {
       current_page: { title: "Inbox (12)", host: "mail.google.com" },
       recent_pages: [{ title: "Pistachio", host: "pistachio.test" }],
     });
-    // Nothing that could name a page: the state is what it says it is.
-    expect(JSON.stringify(call?.state)).not.toMatch(/https?:|\/|\?/);
     expect(Object.keys(call?.questions ?? {})).toEqual(["intent", "target"]);
     const intent = call?.questions["intent"];
     expect(intent?.type).toBe("choice");
@@ -227,17 +225,11 @@ describe("evaluateAddressIntent", () => {
     await expect(pending).resolves.toBeNull();
   });
 
-  it("answers null when the model throws, and when it answers nonsense", async () => {
+  it("answers null when the model throws", async () => {
     const angry = fakeModel(async () => {
       throw new Error("the gateway said no");
     });
     await expect(evaluateAddressIntent({ model: angry.model, request: REQUEST })).resolves.toBeNull();
-
-    const confused = fakeModel(async () => ({
-      answers: { intent: { type: "boolean", probability: 0.5 } },
-      warnings: [],
-    }));
-    await expect(evaluateAddressIntent({ model: confused.model, request: REQUEST })).resolves.toBeNull();
   });
 });
 

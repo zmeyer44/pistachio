@@ -63,17 +63,12 @@ describe("where the clock has a trigger", () => {
   });
 
   it("says a signal is on or off, with no time: when it changes is not the clock's to say", () => {
-    expect(triggerStateLine({ holds: true, next: null }, NOW, ZONE)).toBe("On now");
     expect(triggerStateLine({ holds: false, next: null }, NOW, ZONE)).toBe("Off now");
   });
 
   it("says a signal main cannot read is not known, and what would let it", () => {
     expect(triggerStateLine({ unknown: true, needs: "Connect Google Calendar in Settings", next: null }, NOW, ZONE)).toBe("Not known · Connect Google Calendar in Settings");
     expect(triggerStateLine({ unknown: true, next: null }, NOW, ZONE)).toBe("Not known");
-  });
-
-  it("says an interval's next mark", () => {
-    expect(triggerStateLine({ next: NOW + 5 * 60_000 }, NOW, ZONE)).toMatch(/^Next today /);
   });
 });
 

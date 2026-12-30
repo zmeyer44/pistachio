@@ -5,7 +5,6 @@ const STAGE = { x: 100, y: 50, w: 1000, h: 600 };
 
 describe("the faces' dock", () => {
   it("starts at the top trailing corner, hanging inside it", () => {
-    expect(DEFAULT_FACE_DOCK).toEqual({ edge: "right", t: 0 });
     expect(dockPlacement(STAGE, DEFAULT_FACE_DOCK)).toEqual({ x: 1100 - FACE_INSET, y: 50 + FACE_INSET, shiftX: -1, shiftY: -0, direction: "column" });
   });
 

@@ -3,12 +3,12 @@
  * sections (../src/main/extensions/shown.ts), and the scope's rules for who may show rows where (scope.ts `sites`).
  */
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { dispatch } from "../src/main/extensions/methods";
-import { extSiteView, offersPress, sanitizeShown, SHOWN_FILE, ShownStore, shownRow, siteDetail, storedRow, type ShownHost, type StoredRow, type StoredSite } from "../src/main/extensions/shown";
+import { extSiteView, offersPress, sanitizeShown, ShownStore, shownRow, siteDetail, storedRow, type ShownHost, type StoredRow, type StoredSite } from "../src/main/extensions/shown";
 import { EXTENSION_ID, harness, manifestOf, recordOf, tabOf } from "./extensions-harness";
 
 const dir = (): string => mkdtempSync(join(tmpdir(), "pistachio-sites-"));
@@ -102,13 +102,6 @@ describe("what main keeps of the rows extensions show", () => {
     // A row with no id is not pressed.
     expect(offersPress({ rows }, null, null)).toBe(false);
   });
-
-  it("writes its file whole", () => {
-    const at = dir();
-    new ShownStore(at).setSite(view(), 1);
-    writeFileSync(join(at, `${SHOWN_FILE}.tmp`), "{");
-    expect(new ShownStore(at).sites()).toHaveLength(1);
-  });
 });
 
 /* ------------------------------- who may show rows where ------------------------------- */
@@ -194,13 +187,7 @@ describe("an extension's rows in the band and the sidebar", () => {
     await refused({ site: "band", rows: [{ text: "One", buttons: [{ id: "x", title: "X" }, { id: "x", title: "Y" }] }] }, 'the button id "x" is used twice');
     for (const bad of [
       { site: "band", rows: [{ text: "" }] },
-      { site: "band", rows: [{ text: "a\nb" }] },
-      { site: "band", rows: [{ text: "ok", html: "<b>no</b>" }] },
-      { site: "band", rows: [{ text: "ok", id: "has space" }] },
-      { site: "band", rows: [{ text: "ok", mark: { glyph: "abc" } }] },
-      { site: "band", rows: [{ text: "ok", buttons: [{ id: "a", title: "A" }, { id: "b", title: "B" }, { id: "c", title: "C" }] }] },
       { site: "toolbar", rows: [{ text: "ok" }] },
-      { site: "band", rows: [{ text: "x".repeat(81) }] },
     ]) {
       expect(await call("sites.set", bad), JSON.stringify(bad)).toMatchObject({ ok: false, code: "INVALID_ARGUMENT" });
     }

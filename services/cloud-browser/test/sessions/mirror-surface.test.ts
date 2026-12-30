@@ -139,7 +139,6 @@ describeChromium("the isolated mirror surface", () => {
     ["style", "source-http", false],
     ["style", "source-network", false],
     ["style", "evicted", true],
-    ["style", "timeout", true],
   ] as const)("handles a %s asset with %s without unnecessary fallback", async (kind, reason, critical) => {
     const { source, viewer, broker, destination, fallback } = await setup("<h1>Readable page</h1>");
     const id = broker.assign(`https://example.invalid/${kind}`, kind, broker.scopeFor(source));

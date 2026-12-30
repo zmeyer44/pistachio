@@ -1,7 +1,10 @@
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron, expect, type ElectronApplication } from "@playwright/test";
 import type { SidebarMode } from "@pistachio/shell-contracts/settings";
 import { shellPage } from "./windows";
@@ -124,14 +127,67 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
     env: { ...process.env, PISTACHIO_E2E: "1", PISTACHIO_USER_DATA: userData, ...options.env },
     ...(options.colorScheme === undefined ? {} : { colorScheme: options.colorScheme }),
   });
-  const size = options.size;
-  if (size !== undefined)
-    await app.evaluate(({ BrowserWindow }, { width, height }) => {
-      BrowserWindow.getAllWindows()[0]?.setContentSize(width, height);
-    }, size);
-  if (options.clearOfCursor === true) await clearOfCursor(app);
-  if (options.deskFeel !== undefined) await seedDeskFeel(app, options.deskFeel);
+  closesOrIsKilled(app);
+  try {
+    const size = options.size;
+    if (size !== undefined)
+      await app.evaluate(({ BrowserWindow }, { width, height }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(width, height);
+      }, size);
+    if (options.clearOfCursor === true) await clearOfCursor(app);
+    if (options.deskFeel !== undefined) await seedDeskFeel(app, options.deskFeel);
+  } catch (error) {
+    // The spec never gets the app to close, so it is closed here: left running, it holds its windows and the CPU
+    // through the specs after it.
+    await app.close().catch(() => undefined);
+    throw error;
+  }
   return { app, userData };
+}
+
+const CLOSE_GRACE_MS = 10_000;
+const KILL_GRACE_MS = 5_000;
+
+/** Only a confirmed forced exit can be tolerated by a teardown-only caller. */
+export class ForcedQuitError extends Error {}
+
+/** Share a single quit attempt, including its result, across repeated calls. */
+function closesOrIsKilled(app: ElectronApplication): void {
+  const child = app.process();
+  const close = app.close.bind(app);
+  let closing: Promise<void> | undefined;
+  app.close = () => (closing ??= closeAndWait(child, close));
+}
+
+/** A relaunch may reuse the profile immediately after close, so wait for the OS to report the exit. */
+async function closeAndWait(child: ChildProcess, close: () => Promise<void>): Promise<void> {
+  const running = () => child.exitCode === null && child.signalCode === null;
+  if (!running()) return;
+
+  const controller = new AbortController();
+  const { signal } = controller;
+  const exited = once(child, "exit", { signal });
+  const timeout = async (ms: number, error: Error): Promise<never> => {
+    await delay(ms, undefined, { signal });
+    throw error;
+  };
+  const pid = String(child.pid);
+  const stalled = new Error(`Electron close() timed out after ${String(CLOSE_GRACE_MS / 1000)}s (pid ${pid})`);
+  try {
+    await Promise.race([Promise.all([exited, close()]), timeout(CLOSE_GRACE_MS, stalled)]);
+  } catch (error) {
+    // A rejected Playwright close can also leave the process running. Clean it up
+    // and preserve that error, even for callers that tolerate a slow quit.
+    if (!running()) throw error;
+    child.kill("SIGKILL");
+    await Promise.race([exited, timeout(KILL_GRACE_MS, new Error(`No exit after SIGKILL (pid ${pid})`, { cause: error }))]);
+    if (error === stalled && child.signalCode === "SIGKILL") {
+      throw new ForcedQuitError(`${stalled.message}. The process exited on SIGKILL.`);
+    }
+    throw error;
+  } finally {
+    controller.abort();
+  }
 }
 
 /** `settings` (or, unsaid, the profile's own settings.json) with the sidebar's mode in its layout. */

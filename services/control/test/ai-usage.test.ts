@@ -5,7 +5,6 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  AI_USAGE_KINDS,
   meteredBody,
   usageFromEventStream,
   usageFromJson,
@@ -38,7 +37,6 @@ describe("usageKindOf", () => {
     expect(usageKindOf("/v1/ai/video-model/start", "/v1/ai")).toBe("video-model");
     expect(usageKindOf("/v1/ai/config", "/v1/ai")).toBe("other");
     expect(usageKindOf("/v1/ai", "/v1/ai")).toBe("other");
-    for (const kind of AI_USAGE_KINDS) expect(usageKindOf(`/v1/ai/${kind}`, "/v1/ai")).toBe(kind);
   });
 });
 

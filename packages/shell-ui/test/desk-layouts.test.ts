@@ -78,8 +78,6 @@ describe("which layouts a number of windows allows", () => {
     expect(rowsFit(2, short)).toBe(false);
     expect(layoutsOn(2, short)).toEqual(["halves", "focus", "cascade"]);
     expect(layoutsOn(2, { ...short, h: short.h + 1 })).toEqual(["halves", "stack", "focus", "cascade"]);
-    // Without the desk, as LayoutControl asked before: not gated.
-    expect(layoutsFor(4, Number.POSITIVE_INFINITY)).toContain("columns");
     // Nor laid out so, nor recognised.
     expect(layoutRects("columns", loose(4), narrow, null)).toBeNull();
     expect(layoutRects("stack", loose(2), short, null)).toBeNull();

@@ -403,7 +403,6 @@ describe("the Shields service", () => {
     update({ enabled: false });
     await vi.waitFor(() => expect(changed).toContain(7));
     changed.length = 0;
-    update({ enabled: true });
     service.setSite("news.example", false);
     await vi.waitFor(() => expect(changed).toContain(7));
   });

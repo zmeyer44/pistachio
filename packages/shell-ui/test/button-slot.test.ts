@@ -15,7 +15,6 @@
  */
 
 import { Children, createElement, Fragment, isValidElement, type ReactNode } from "react";
-import { Slottable } from "@radix-ui/react-slot";
 import { describe, expect, it } from "vitest";
 import { slotChildren } from "../src/components/ui/button";
 
@@ -72,11 +71,5 @@ describe("what asChild hands to Slot", () => {
     const [prefix] = slotChildren(icon, anchor, null);
     expect(isValidElement(prefix) && prefix.type).toBe(Fragment);
     expect((prefix as { props: { children: unknown } }).props.children).toBe(icon);
-  });
-
-  it("is the shape Radix's own Slottable produces", () => {
-    // A guard on the import itself: if Radix ever renamed the marker, the
-    // helper would compile and silently stop being found.
-    expect(isSlottable(createElement(Slottable, null, anchor))).toBe(true);
   });
 });

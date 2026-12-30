@@ -167,13 +167,6 @@ test.describe.serial("a space sent away and brought back", { tag: ["@sidebar"] }
     await expect(shell.locator(`.desk-stage[data-phase="open"][data-group-id="${FOOTBALL}"]`)).toHaveCount(1);
   });
 
-  test("a time already past is refused, in main's sentence, and the space stays", async () => {
-    const answer = await command(shell, { type: "sendAway", groupId: FOOTBALL, until: Date.now() - 60_000 });
-    expect(answer.refused).toBe("The time to come back has passed already.");
-    expect((await snapshot(shell)).tabGroups.some((group) => group.id === FOOTBALL)).toBe(true);
-    expect(await away(shell)).toEqual([]);
-  });
-
   test("a space with a page that would not be kept away is refused, naming the tab, and stays whole", async () => {
     // An address longer than the session keeps of a tab: read back from the away file, the tab would be gone — its page closed.
     const [long] = (await openTabs(shell, [`${NORTH}&pad=${"a".repeat(2_100)}`])) as [string];

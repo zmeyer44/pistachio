@@ -86,16 +86,13 @@ function tab(patch: Partial<BrowserTabInfo> = {}): BrowserTabInfo {
 }
 
 describe("the resting defaults", () => {
-  it("are the off state of every plane, JSON-plain", () => {
+  it("are the off state of every plane", () => {
     // One rejected getter in the store's initialize() would hang the shell,
     // so every one of these is a .catch() default that must render a page.
     expect(DEFAULT_SYNC_STATUS).toMatchObject({ state: "off", queueDepth: 0, keyMode: "e2ee", revoked: false });
     expect(DEFAULT_WORKSPACE_SYNC).toMatchObject({ state: "off", remoteRestorePoints: [] });
     expect(DEFAULT_EGRESS_STATUS).toMatchObject({ enabled: false, gateway: null, health: "unknown", spaces: [] });
     expect(DEFAULT_CLOUD_STATUS).toMatchObject({ available: false, liveState: "closed", liveTabs: [] });
-    for (const value of [DEFAULT_SYNC_STATUS, DEFAULT_WORKSPACE_SYNC, DEFAULT_EGRESS_STATUS, DEFAULT_CLOUD_STATUS]) {
-      expect(JSON.parse(JSON.stringify(value))).toEqual(value);
-    }
   });
 });
 

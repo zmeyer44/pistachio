@@ -4,15 +4,15 @@
  * come from the signed, notarized DMG that was uploaded.
  */
 export const release = {
-  version: "0.0.60",
+  version: "0.0.61",
   channel: "Early preview",
-  publishedAt: "2026-12-23",
+  publishedAt: "2026-12-30",
   platform: "macOS",
   arch: "Apple silicon",
   minimumOs: "macOS 12 Monterey",
-  file: "Pistachio-0.0.60-arm64.dmg",
-  bytes: 170_050_646,
-  sha256: "bcefb74f07f70e4afe9a101246ced7e48e4a2dab2fde77c56b03b6213896de90",
+  file: "Pistachio-0.0.61-arm64.dmg",
+  bytes: 170_055_485,
+  sha256: "5c3734ee61d6ed65d2f61dd465645b65a495281096e6211de96cc90c5f7631d5",
 } as const;
 
 /** Public R2 bucket (harbor-public) where release DMGs are uploaded. */

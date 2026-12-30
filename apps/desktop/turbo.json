@@ -1,0 +1,12 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/browser-client/src/**"]
+    },
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "!e2e/**", "!release-notes/**"]
+    }
+  }
+}

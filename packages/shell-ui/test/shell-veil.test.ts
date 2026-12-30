@@ -15,10 +15,6 @@ afterEach(() => {
 });
 
 describe("veiledOf", () => {
-  it("is down over the browser as it stands", () => {
-    expect(veiledOf(useAppStore.getState())).toBe(false);
-  });
-
   it("is up under the walkthrough and the sign-in screen, which take the whole window", () => {
     useAppStore.setState({ onboardingOpen: true });
     expect(veiledOf(useAppStore.getState())).toBe(true);

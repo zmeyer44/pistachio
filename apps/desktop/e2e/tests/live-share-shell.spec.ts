@@ -179,7 +179,8 @@ test.describe.serial("live share in the shell: the Live card, its ways in, the m
   test.afterAll(async () => {
     await app?.close();
     await control?.close();
-    await new Promise((done) => pages?.close(done));
+    // (A set-up that failed before the pages were served has none to close: without the check this never ended.)
+    if (pages !== undefined) await new Promise((done) => pages.close(done));
   });
 
   test("Share live… on a space's menu: the card comes up starting, then live, its link on the clipboard, the space marked", async () => {

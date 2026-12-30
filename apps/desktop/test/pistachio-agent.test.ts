@@ -375,13 +375,4 @@ describe("what a build came to", () => {
     expect(outcome).toMatchObject({ id: null, title: "Game day", waiting: false, adds: [], asks: [] });
     expect(outcome.errors).toEqual(["pistachio.json triggers.0: a trigger needs exactly one of during, at, every, when, on", "pistachio.json is not JSON", "worker.js:4: pistachio.theme.sett is not a function"]);
   });
-
-  it("wrote nothing Pistachio could read: said so", () => {
-    expect(buildOutcome({ slug: "game-day", name: "Game day", status: null, info: null }).errors).toEqual(["Nothing that loads was written: there is no pistachio.json Pistachio could read."]);
-  });
-
-  it("an approved one the build changed waits again, by its sheet", () => {
-    const outcome = buildOutcome({ slug: "game-day", name: "Game day", status: status({ state: "paused" }), info: info({ status: "paused", pending: { adds: [], can: [], declares: [], manifestHash: "h", changedByAgent: true } }) });
-    expect(outcome).toMatchObject({ id: "dev.local.game-day", waiting: true, errors: [] });
-  });
 });

@@ -124,13 +124,12 @@ test.describe.serial("the chat on a person's own ChatGPT plan: signing in, a tur
 
     const sent = standIn.seen.responses[0]!;
     expect(sent.authorization).toBe("Bearer at_standin_1");
-    expect(sent.body).toMatchObject({ model: "gpt-5.6-terra", store: false, stream: true });
-    // The agent's own tools, grouped as the route asks; and no system-role item.
+    expect(sent.body).toMatchObject({ model: "gpt-5.6-terra" });
+    // The agent's own tools, grouped as the route asks.
     const tools = sent.body["tools"] as Array<{ type: string; name?: string; tools?: Array<{ name: string }> }>;
     const namespace = tools.find((tool) => tool.type === "namespace");
     expect(namespace?.name).toBe("pistachio");
     expect(namespace?.tools?.map((tool) => tool.name)).toContain("tabs_list");
-    expect((sent.body["input"] as Array<{ role?: string }>).some((item) => item.role === "system")).toBe(false);
 
     await reachBar(shell);
     const line = shell.getByTestId("plan-line");

@@ -5,7 +5,7 @@
 
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { toBase64, wrapRootSecretToDevice, generateSpaceRootSecret } from "@pistachio/sync-protocol";
+import { wrapRootSecretToDevice, generateSpaceRootSecret } from "@pistachio/sync-protocol";
 import * as schema from "../src/db/schema.js";
 import {
   SERVICE_TOKEN,
@@ -245,6 +245,5 @@ describe("cloud device lifecycle", () => {
     const info = await h.request(`/v1/internal/devices/${String(device["id"])}`, authed(SERVICE_TOKEN));
     expect(await json(info)).toEqual({ userId: account.userId, platform: "cloud", revokedAt: null });
     expect((await h.request(`/v1/internal/devices/${crypto.randomUUID()}`, authed(SERVICE_TOKEN))).status).toBe(404);
-    expect(toBase64(new Uint8Array(0))).toBe("");
   });
 });

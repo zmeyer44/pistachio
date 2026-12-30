@@ -138,21 +138,24 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        ".env*"
+        ".env*",
+        "!test/**/*.test.ts",
+        "!test/**/*.test.tsx",
+        "!e2e/**"
       ],
       "outputs": [
         ".next/**",
         "!.next/cache/**",
         "!.next/dev/**",
-        "dist/**",
         "out/**",
         "native/*/build/**",
         "public/live/mediapipe/**"
       ]
     },
     "lint": {
-      "dependsOn": [
-        "^lint"
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/eslint-config/**"
       ]
     },
     "check-types": {

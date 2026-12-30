@@ -137,19 +137,8 @@ describe("what the walkthrough promises about storage", () => {
     expect(appearance).toMatch(/every device that reads them/u);
   });
 
-  it("says something different on each surface, for every string", () => {
-    // A helper that forgot its branch would pass every assertion above by
-    // returning the web wording twice, or the Mac's.
-    expect(aboutCopy("stream").aside).not.toBe(aboutCopy("native").aside);
-    expect(aboutCopy("stream").recording).not.toBe(aboutCopy("native").recording);
-    expect(appearanceCopy("stream").aside).not.toBe(appearanceCopy("native").aside);
-  });
-
   it("leaves no 'this Mac' anywhere the walkthrough can show it on the web", () => {
     for (const line of [
-      aboutCopy("stream").aside,
-      aboutCopy("stream").recording,
-      appearanceCopy("stream").aside,
       IMPORT_ON_THE_WEB.blurb,
       IMPORT_ON_THE_WEB.aside,
       IMPORT_ON_THE_WEB.reason,

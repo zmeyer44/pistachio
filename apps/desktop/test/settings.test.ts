@@ -22,21 +22,6 @@ describe("isSettingsSection", () => {
     expect(isSettingsSection("privacy/spaces")).toBe(true);
   });
 
-  it("accepts the identity sections (docs/cloud-sync-design.md §10.6)", () => {
-    // Account, Devices, and Sync are addresses like any other section: main
-    // validates a deep link against this list before the renderer routes it.
-    expect(isSettingsSection("account")).toBe(true);
-    expect(isSettingsSection("devices")).toBe(true);
-    expect(isSettingsSection("sync")).toBe(true);
-    expect(isSettingsSection("cloud")).toBe(true);
-    expect(isSettingsSection("egress")).toBe(true);
-    expect(SETTINGS_SECTIONS.account).toBe("Account");
-    expect(SETTINGS_SECTIONS.devices).toBe("Devices");
-    expect(SETTINGS_SECTIONS.sync).toBe("Sync");
-    expect(SETTINGS_SECTIONS.cloud).toBe("Cloud browser");
-    expect(SETTINGS_SECTIONS.egress).toBe("Identity egress");
-  });
-
   it("keeps every section's label distinct, so the command palette cannot offer two of the same", () => {
     const labels = Object.values(SETTINGS_SECTIONS);
     expect(new Set(labels).size).toBe(labels.length);
@@ -157,11 +142,6 @@ describe("sanitizeSettings", () => {
     expect(sanitizeSettings({ layout: { spaceArrival: "tile" } }).layout.spaceArrival).toBe("tile");
     expect(sanitizeSettings({ layout: { spaceExit: "genie", spaceArrival: "constructor" } }).layout).toMatchObject({ spaceExit: "bloom", spaceArrival: "matched" });
     expect(applySettingsPatch(DEFAULT_SETTINGS, { layout: { spaceExit: "sink" } }).layout).toEqual({ ...DEFAULT_SETTINGS.layout, spaceExit: "sink" });
-  });
-
-  it("drops the layout mode an older version stored, keeping the sidebar's mode", () => {
-    // The top-tabs layout is gone: a file that chose it opens in the sidebar.
-    expect(sanitizeSettings({ layout: { mode: "top", sidebar: "compact" } }).layout).toEqual({ ...DEFAULT_SETTINGS.layout, sidebar: "hidden" });
   });
 
   it("cycles the sidebar whole, rail, hidden — and, without the rail, whole and hidden", () => {

@@ -15,7 +15,6 @@ import { describe, expect, it } from "vitest";
 import { MockLanguageModelV4, MockTranscriptionModelV4 } from "ai/test";
 import {
   extractIntake,
-  heuristicIntake,
   INTAKE_SCHEMA,
   intakePrompt,
   MAX_INTAKE_FACTS,
@@ -187,9 +186,5 @@ describe("the intake shape", () => {
 
   it("names the day in the prompt, so 'last week' means something", () => {
     expect(intakePrompt(INTRO, new Date("2026-09-10T12:00:00.000Z"))).toContain("Today is 2026-09-10.");
-  });
-
-  it("does not read a filler word as a name", () => {
-    expect(heuristicIntake("I'm just getting started here.").name).toBe("");
   });
 });

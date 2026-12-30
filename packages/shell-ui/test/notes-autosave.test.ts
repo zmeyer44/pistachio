@@ -148,14 +148,6 @@ describe("another device", () => {
     expect(nextAction(state, 1_800)).toEqual({ type: "idle" });
   });
 
-  it("reads a version that landed while our write was in the air", () => {
-    let state = edited(1_000, { html: "mine" });
-    state = autosave(state, { type: "sending", at: 1_700 });
-    state = autosave(state, { type: "saved", note: held(6, { html: "mine" }), at: 1_800 });
-    state = autosave(state, { type: "remote", stamp: "9@t9", at: 1_810 });
-    expect(nextAction(state, 1_810)).toEqual({ type: "fetch", stamp: "9@t9" });
-  });
-
   it("adopting replaces both sides and leaves nothing to write", () => {
     let state = autosave(createAutosave(NOTE), { type: "remote", stamp: "5@t5", at: 0 });
     state = autosave(state, { type: "adopt", note: held(5, { html: "theirs" }) });

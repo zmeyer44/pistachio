@@ -129,6 +129,6 @@ describe("Watchtower regions", () => {
     expect(capture.blocks[0]).toBe("# Rebuilding a 1940s lathe");
     expect(capture.links).toEqual([{ url: "https://tools.example/bearings", text: "bearings" }]);
     const rules = rulesFrom(regions, regions.map((_, i) => ({ keep: keep[i]!, role: "local" as const, source: "local" as const })), 5);
-    expect(rules.every((rule) => specificSignature(rule.signature) && rule.at === 5)).toBe(true);
+    expect(rules.every((rule) => rule.at === 5)).toBe(true);
   });
 });

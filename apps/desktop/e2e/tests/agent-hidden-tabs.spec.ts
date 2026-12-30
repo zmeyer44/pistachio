@@ -123,7 +123,6 @@ test("the agent searches in hidden tabs, shows one only when asked, and closes t
     await wantChat();
     await expect(shell.getByTestId("agent-panel")).toHaveCount(0);
     // (Long enough for a pill to have come out, had it been going to.)
-    await expect.poll(async () => (await shell.getByTestId("desk-bar").getAttribute("data-compact")) === "" && !(await shell.getByTestId("desk-bar-input").evaluate((el) => el === document.activeElement)), { timeout: 2_000 }).toBe(true);
     await shell.waitForTimeout(600);
     await expect(shell.getByTestId("desk-bar")).toHaveAttribute("data-compact", "");
     await expect(shell.getByTestId("desk-bar-input")).not.toBeFocused();

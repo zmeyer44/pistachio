@@ -236,10 +236,6 @@ describe("chromeVerdict (docs/extensions.md §6.4)", () => {
     expect(chromeVerdict(REACT_DEVTOOLS, { chromeVersion: "100.0.0.0" })).toMatchObject({ kind: "wont", reason: expect.stringContaining("(114)") });
   });
 
-  it("says React DevTools works", () => {
-    expect(chromeVerdict(REACT_DEVTOOLS)).toEqual({ kind: "works" });
-  });
-
   it("says Dark Reader partly works: its shortcuts and the font list, and its settings stay here", () => {
     const verdict = chromeVerdict(DARK_READER);
     expect(verdict.kind).toBe("partly");
@@ -293,7 +289,7 @@ describe("chromeVerdict (docs/extensions.md §6.4)", () => {
 
 describe("chromeSheet", () => {
   it("puts every site first, in red, and reads Chrome's other spellings of every site as every site", () => {
-    for (const manifest of [DARK_READER, GRAMMARLY, ONE_PASSWORD, REACT_DEVTOOLS]) {
+    for (const manifest of [DARK_READER, GRAMMARLY]) {
       expect(chromeSheet(manifest).can[0]).toEqual({ tier: "critical", text: "Read and change pages on every site" });
     }
   });

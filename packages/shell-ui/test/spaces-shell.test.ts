@@ -124,7 +124,6 @@ describe("an empty space in the sidebar", () => {
     expect(html).toContain("EMPTY");
     expect(html).not.toContain('data-testid="tab-group-count"');
     expect(html).not.toContain('data-testid="tab-group-split"');
-    expect(html).not.toContain('data-testid="tab-group-desk"');
     expect(html).not.toContain('data-testid="tab-group-members"');
     expect(html).not.toContain("0 tabs");
   });

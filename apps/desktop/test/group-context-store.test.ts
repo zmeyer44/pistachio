@@ -104,7 +104,7 @@ describe("a group's context", () => {
   it("moves a merged space's context into another's whole, keeping the items' ids, and tells sync both (2026-10-14)", async () => {
     const store = new GroupContextStore(scratch());
     store.addText("trip", "Trip", { kind: "fact", text: "Hotel QX7F2L" }, "person");
-    const [pass] = store.addFiles("trip", "Trip", [{ name: "pass.pdf", mediaType: "application/pdf", bytes: PDF }], "person").added;
+    store.addFiles("trip", "Trip", [{ name: "pass.pdf", mediaType: "application/pdf", bytes: PDF }], "person");
     store.addFiles("lisbon", "Lisbon", [{ name: "same pass.pdf", mediaType: "application/pdf", bytes: PDF }], "person");
     const fact = store.items("trip")[0]!;
     const touched: string[] = [];
@@ -120,7 +120,6 @@ describe("a group's context", () => {
     expect(store.hasItems("trip")).toBe(false);
     expect(touched).toEqual(["groupContext:trip", "groupContext:lisbon"]);
     // The pass's bytes are still named — by Lisbon's copy — and still there.
-    expect(pass).toBeDefined();
     await expect(store.fileContent("lisbon", store.items("lisbon")[0]!.id)).resolves.not.toBeNull();
     // Nothing to move is no change.
     expect(store.moveAll("trip", "lisbon", "Lisbon")).toBe(0);

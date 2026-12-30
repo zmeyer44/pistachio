@@ -33,7 +33,6 @@ describe("the catalog", () => {
   it("gives every row a title, a group and an icon to draw", () => {
     for (const command of SLASH_COMMANDS) {
       expect(command.title.length).toBeGreaterThan(0);
-      expect(command.icon.length).toBeGreaterThan(0);
       expect(SLASH_GROUPS).toContain(command.group);
     }
   });

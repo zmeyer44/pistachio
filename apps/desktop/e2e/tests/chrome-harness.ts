@@ -4,7 +4,7 @@ import { expect, type ElectronApplication, type Locator, type Page } from "@play
 import type { WebContentsView } from "electron";
 import { CHROME_VIEW_HASHES } from "@pistachio/shell-contracts/chrome";
 import type { PistachioApi, ShellSnapshot } from "@pistachio/shell-contracts/ipc";
-import { captureEnabled } from "./app";
+import { captureEnabled, ForcedQuitError } from "./app";
 import { liveViews, shellPage } from "./windows";
 
 /**
@@ -37,18 +37,14 @@ export async function pageAt(app: ElectronApplication, url: string): Promise<Pag
   return page;
 }
 
-/** Close the app, and kill it if it is still quitting after 10s (capture streams can hold it up). */
+/** For fixture teardown only. Tests that depend on a clean shutdown use app.close() directly. */
 export async function closeApp(app: ElectronApplication | undefined): Promise<void> {
-  if (app === undefined) return;
-  let timer: NodeJS.Timeout | undefined;
-  const killAfter = new Promise<void>((done) => {
-    timer = setTimeout(() => {
-      app.process().kill("SIGKILL");
-      done();
-    }, 10_000);
-  });
-  await Promise.race([app.close(), killAfter]);
-  if (timer !== undefined) clearTimeout(timer);
+  try {
+    await app?.close();
+  } catch (error) {
+    if (!(error instanceof ForcedQuitError)) throw error;
+    console.warn(`e2e: ${error.message}`);
+  }
 }
 
 /** Where main has each visible TAB view (the chrome's own views told apart by their hash), in child order. */

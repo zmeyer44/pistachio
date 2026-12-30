@@ -96,7 +96,6 @@ test.describe.serial("starting up", { tag: ["@home", "@startup"] }, () => {
     await captureShell(running, FOLDER, "01-clean-profile-shell.png");
     // Visible navigation chrome proves the lazy shell chunk mounted beyond the empty Suspense fallback.
     await expect(shell.getByTestId("sidebar-pane")).toBeVisible();
-    expect(state.rootChildren).toBeGreaterThan(0);
     // A clean profile's first page is the home page: its tab loaded the
     // placeholder, and the shell drew the page itself.
     await expect(shell.getByTestId("home-page")).toBeVisible();

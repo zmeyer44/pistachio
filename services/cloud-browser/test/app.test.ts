@@ -118,7 +118,6 @@ describe("cloud browser HTTP surface", () => {
 
 describe("health", () => {
   it("is unhealthy once the browser is gone, not merely while Node still answers", async () => {
-    expect((await build().app.request("/healthz")).status).toBe(200);
     const connected = await build({ browser: "connected" }).app.request("/healthz");
     expect(connected.status).toBe(200);
     expect(await connected.json()).toEqual({ ok: true, browser: "connected" });

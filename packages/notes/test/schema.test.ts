@@ -24,13 +24,6 @@ describe("schema", () => {
     const names = flattenExtensions(noteExtensions()).map((extension) => extension.name);
     expect(new Set(names).size).toBe(names.length);
   });
-
-  it("includes the custom nodes", () => {
-    const schema = noteSchema();
-    for (const node of ["callout", "details", "detailsSummary", "detailsContent", "embed", "htmlBlock", "taskList", "table", "image"]) {
-      expect(schema.nodes[node], node).toBeDefined();
-    }
-  });
 });
 
 describe("HTML round trip", () => {

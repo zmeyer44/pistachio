@@ -262,17 +262,26 @@ export function center(rect: Box): { x: number; y: number } {
 export async function reachFrame(app: ElectronApplication, shell: Page, tabId: string): Promise<void> {
   const win = shell.locator(windowSelector(tabId));
   if ((await win.getAttribute("data-masked")) !== null || (await win.getAttribute("data-drawer-out")) !== null) return;
-  const url = (await snapshot(shell)).tabs.find((tab) => tab.id === tabId)?.url ?? "";
+  // (The tab's address is read with each try: a page that sends itself on — google.com to its ?zx= address,
+  // after a run's worth of visits — is at neither address for a moment, and the one read before is then stale.)
   const pageMouse = (type: "mouseMove" | "mouseLeave"): Promise<void> =>
-    app.evaluate(
-      async ({ webContents }, { url, type }) => {
-        const contents = webContents.getAllWebContents().find((candidate) => candidate.getURL() === url);
-        if (contents === undefined) throw new Error(`no page at ${url}`);
-        contents.sendInputEvent({ type, x: 240, y: 4 });
-        await new Promise((done) => setTimeout(done, 60));
-      },
-      { url, type },
-    );
+    expect
+      .poll(
+        async () => {
+          const url = (await snapshot(shell)).tabs.find((tab) => tab.id === tabId)?.url ?? "";
+          return app.evaluate(
+            async ({ webContents }, { url, type }) => {
+              const contents = webContents.getAllWebContents().find((candidate) => candidate.getURL() === url);
+              if (contents === undefined) return `no page at ${url}`;
+              contents.sendInputEvent({ type, x: 240, y: 4 });
+              await new Promise((done) => setTimeout(done, 60));
+              return "moved";
+            },
+            { url, type },
+          );
+        },
+      )
+      .toBe("moved");
   await pageMouse("mouseMove");
   await expect(win).toHaveAttribute("data-drawer-out", "");
   await pageMouse("mouseLeave");

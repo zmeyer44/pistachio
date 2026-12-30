@@ -93,7 +93,6 @@ describe("imageBlobId", () => {
     // SHA-256("abc") = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
     const id = await imageBlobId(new TextEncoder().encode("abc"));
     expect(id).toBe("ba7816bf8f01cfea414140de");
-    expect(id).toMatch(/^[a-f0-9]{24}$/);
   });
 
   it("is the same id for the same bytes, and a different one for different bytes", async () => {

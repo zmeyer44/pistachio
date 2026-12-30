@@ -666,20 +666,6 @@ test.describe.serial("live share room over a real SFU", { tag: ["@share"] }, () 
     await call(host, "unpublish", "host", "tab-2");
   });
 
-  test("what encodes a window track in this Chromium with the old \"detail\" hint (logged for the record)", async () => {
-    // Playwright's Chromium is not Electron (it has no hardware H.264 encoder at all): the decisive
-    // measurement is the desktop's. This records what the hint does here, beside the unhinted run above.
-    await call(host, "publishCanvas", "host", "tab-3", 1280, 720, "detail");
-    await call(guest, "watchWindow", "guest", "tab-3");
-    await expect.poll(async () => (await call<{ encoders: Array<{ encoder: string | null }> }>(host, "sending", "tab-3", 1280, 720)).encoders.some((each) => each.encoder !== null), { timeout: 20_000 }).toBe(true);
-    const start = (await call<{ frames: number }>(guest, "windowPicture", "guest", "tab-3")).frames;
-    await host.waitForTimeout(5_000); // the time itself is what is measured: frames in five seconds
-    const frames = (await call<{ frames: number }>(guest, "windowPicture", "guest", "tab-3")).frames - start;
-    const detail = await call<{ encoders: unknown[] }>(host, "sending", "tab-3", 1280, 720);
-    console.log(`window track encoders ("detail"): ${JSON.stringify(detail.encoders)}; the guest drew ${String(frames)} frames in 5 s`);
-    await call(host, "unpublish", "host", "tab-3");
-  });
-
   test("a guest's camera and microphone show on the host", async () => {
     await call(guest, "media", "guest", true, true);
     await expect

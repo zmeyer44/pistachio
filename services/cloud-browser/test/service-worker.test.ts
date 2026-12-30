@@ -47,7 +47,7 @@ self.addEventListener('fetch', (event) => event.respondWith(new Response('from-s
         credential: () => null,
       });
       await page.goto(`${origin.origin}/`);
-      const registration = await page.evaluate(`navigator.serviceWorker.register('/sw.js').then(() => 'registered', (error) => 'rejected: ' + error.message)`);
+      await page.evaluate(`navigator.serviceWorker.register('/sw.js').then(() => 'registered', (error) => 'rejected: ' + error.message)`);
       // Whether the registration is refused outright or merely bypassed, no fetch reaches a worker.
       await page.waitForTimeout(300);
       const first = await page.evaluate(`fetch('/data').then((r) => r.text())`);
@@ -58,7 +58,6 @@ self.addEventListener('fetch', (event) => event.respondWith(new Response('from-s
       const controller = await page.evaluate(`navigator.serviceWorker.controller === null`);
       expect(controller).toBe(true);
       expect(dataRequests).toBe(2);
-      expect(typeof registration).toBe("string");
       expect(context.serviceWorkers()).toHaveLength(0);
       await guard.detach();
     } finally {

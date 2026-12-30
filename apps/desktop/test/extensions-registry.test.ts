@@ -32,8 +32,6 @@ describe("the extension registry", () => {
     });
     expect(again.settingsOf("dev.zach.inbox")).toEqual({ greeting: "Hi" });
     expect(again.findByPath("/Users/z/Pistachio/Extensions/inbox")?.id).toBe("dev.zach.inbox");
-    // Atomic: the file is whole JSON, no temp file left behind as the registry.
-    expect(() => JSON.parse(readFileSync(join(root, REGISTRY_FILE), "utf8"))).not.toThrow();
   });
 
   it("reads a missing or broken file as empty, and drops malformed records", () => {

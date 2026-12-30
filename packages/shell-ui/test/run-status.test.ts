@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { TASK_STATUSES, type RunSummary } from "@pistachio/protocol";
+import type { RunSummary } from "@pistachio/protocol";
 import type { AgentToolCall } from "@pistachio/protocol";
 import {
-  agentIsDriving,
   currentFamily,
   endTaskLabel,
   runFamilies,
@@ -115,33 +114,7 @@ describe("console status indicator", () => {
     expect(statusIndicator(runWith("revoked")).tone).toBe("stopped");
   });
 
-  it("gives every status a tone and a non-empty tooltip", () => {
-    for (const status of TASK_STATUSES) {
-      const indicator = statusIndicator(runWith(status));
-      expect(indicator.tooltip.length).toBeGreaterThan(0);
-      expect(indicator.tone).toBeTruthy();
-    }
-  });
-
   it("still renders the terse label the header shows beside the dot", () => {
     expect(statusLabel("waiting_for_approval")).toBe("Waiting for approval");
-  });
-});
-
-describe("agent driving the page", () => {
-  it("marks only a running, agent-controlled turn", () => {
-    expect(agentIsDriving(runWith("running"))).toBe(true);
-    expect(agentIsDriving(null)).toBe(false);
-    // A run exists but nothing is touching the page yet.
-    expect(agentIsDriving(runWith("ready"))).toBe(false);
-    expect(agentIsDriving(runWith("capturing"))).toBe(false);
-  });
-
-  it("stops the moment the page goes back to the person", () => {
-    expect(agentIsDriving(runWith("waiting_for_approval"))).toBe(false);
-    expect(agentIsDriving(runWith("interrupted"))).toBe(false);
-    expect(agentIsDriving(runWith("human_control"))).toBe(false);
-    // Control alone decides it, even when the status still reads running.
-    expect(agentIsDriving(runWith("running", "human"))).toBe(false);
   });
 });

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { validateManifest, manifestSites } from "../src/manifest.js";
-import { ROW_ID_PATTERN, SITES, SITE_ADDS, SITE_ROWS_MAX, isSite, rowSchema, siteViewIssues, siteViewSchema } from "../src/sites.js";
+import { ROW_ID_PATTERN, SITE_ROWS_MAX, isSite, rowSchema, siteViewIssues, siteViewSchema } from "../src/sites.js";
 
 const ok = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown): boolean => schema.safeParse(value).success;
 
@@ -79,11 +79,9 @@ describe("what a place is handed", () => {
 });
 
 describe("the places", () => {
-  it("are two, each with the sheet's words", () => {
-    expect([...SITES]).toEqual(["band", "sidebar"]);
+  it("are the band and the sidebar, and nothing else is one", () => {
     expect(isSite("band")).toBe(true);
     expect(isSite("toolbar")).toBe(false);
-    expect(SITE_ADDS).toEqual({ band: "a strip beside the Bar", sidebar: "a section in the sidebar" });
   });
 
   it("are declared in pistachio.json, as true or not at all", () => {

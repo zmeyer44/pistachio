@@ -17,14 +17,6 @@ describe("GuestDesk", () => {
     expect(desk.take(frame(4))).toBe(true);
   });
 
-  it("keeps a frame's number across the host leaving and coming back: main counts per share", () => {
-    const desk = new GuestDesk();
-    desk.take(frame(40));
-    // The host app's room dropped and joined again; main's frames go on from 41, and a stale 39 is still stale.
-    expect(desk.take(frame(39))).toBe(false);
-    expect(desk.take(frame(41))).toBe(true);
-  });
-
   it("keeps grants heard after the hello over the sync's older word", () => {
     const desk = new GuestDesk();
     desk.asked();

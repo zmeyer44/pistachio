@@ -132,19 +132,12 @@ describe("dialing", () => {
     // bumps the generation, so its own listeners are all guarded out.
     const first = h.client.open("run-1");
     await sleep(0);
-    let firstSettled = false;
-    void first.then(() => {
-      firstSettled = true;
-    });
     const second = h.client.open("run-2");
     await sleep(0);
     h.sockets.at(-1)!.emit("open");
     await second;
-    // The superseded socket's own close event arrives late; either way the
-    // first caller gets the superseding outcome rather than nothing.
-    h.sockets[0]!.emit("close", { code: 1006 });
+    // The first caller gets the superseding outcome rather than nothing.
     expect(await first).toMatchObject({ liveRunId: "run-2" });
-    expect(firstSettled).toBe(true);
   });
 
   it("settles a dial that close() superseded", async () => {

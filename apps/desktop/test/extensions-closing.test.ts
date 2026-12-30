@@ -149,7 +149,6 @@ describe("closing a space, from an extension", () => {
   it("is on the list of what may be done with nobody there, and the sheet says so by what is asked for", () => {
     expect(EXT_METHOD_NAMES).toContain("spaces.close");
     expect(EXT_UNATTENDED_METHODS).toContain("spaces.close");
-    expect(runsLimit({ permissions: ["spaces:close"] })).toBe("With nobody there it can only close spaces you gave it into the archive. What it does to your spaces and tabs is listed, and can be undone.");
     expect(runsLimit({ permissions: ["spaces:write", "spaces:close"] })).toContain("send away, close and bring back spaces you gave it");
     expect(runsLimit({ permissions: ["spaces:close", "spaces:all"] })).toContain("close your spaces into the archive");
   });

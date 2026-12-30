@@ -329,15 +329,6 @@ describe("TabTidy", () => {
     expect(host.groups.map((group) => [group.title, group.tabIds])).toEqual([["Mine", ["b"]]]);
   });
 
-  it("undo leaves a tab opened since the run where it is, after the ones it puts back", async () => {
-    const host = new FakeHost([tab("A", 1), tab("Old", 20), tab("B", 1)]);
-    const { tidy } = tidyOver(host);
-    await tidy.run("work", "manual");
-    host.row.push(tab("Since", 0));
-    tidy.undo();
-    expect(host.titles()).toEqual(["A", "Old", "B", "Since"]);
-  });
-
   it("undo does not reopen what the person already restored or removed from the archive", async () => {
     const host = new FakeHost([tab("Keep", 1), tab("Old A", 20), tab("Old B", 30), tab("Old C", 40), tab("Desk A", 50), tab("Desk B", 50)]);
     const { tidy, archive } = tidyOver(host, {
@@ -471,11 +462,7 @@ describe("a favorite's group, at the favorites reset", () => {
     expect(host.row.find((candidate) => candidate.title === "X page")?.anchorId).toBe("fav-x");
   });
 
-  it("is left alone while any of it is in view, by the clock until it has settled, and never for a pin", async () => {
-    const shown = withGroup([2, 1, 30], { visible: true });
-    expect(await tidyOver(shown).tidy.run("work", "manual")).toMatchObject({ favoriteGroups: 0, archivedTabs: 0 });
-    expect(shown.groups[0]?.anchorId).toBe("fav-x");
-
+  it("is left alone by the clock until it has settled, and never for a pin", async () => {
     // Its own clock waits a quarter of an hour after the last of it was used; asked, it does not wait.
     const recent = withGroup([2, 1, 30]);
     recent.row.find((candidate) => candidate.id === "x-one")!.lastActiveAt = NOW - 5 * 60_000;

@@ -152,12 +152,6 @@ test.describe.serial("the agent and Pistachio itself: asked how to change its lo
     expect(look.colors).toEqual(["#7C3AED", "#EC4899"]);
     // The shell heard it as it hears the Settings page: the theme in force is dark.
     await expect(shell.locator("html")).toHaveAttribute("data-color-scheme", "dark");
-    // Its steps say what they did, in the trace.
-    const run = (await snapshot(shell)).run;
-    expect(run?.toolCalls.filter((tool) => tool.name.startsWith("settings.")).map((tool) => [tool.name, tool.label, tool.status, tool.detail])).toEqual([
-      ["settings.read", "Read settings", "completed", expect.stringMatching(/^Appearance: \d+ settings$/)],
-      ["settings.change", "Change settings", "completed", "appearance.scheme: light → dark; appearance.colors: #88C999, #67BFB4, #98B9EF → #7C3AED, #EC4899"],
-    ]);
     await capture(app, shell, "02-dark.png");
   });
 

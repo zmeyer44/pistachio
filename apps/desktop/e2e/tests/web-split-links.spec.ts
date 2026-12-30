@@ -182,10 +182,6 @@ test("the browser's 'managed from the web app' links reach the dashboard, not th
     expect(accountHref, "Account must link into the dashboard's account page").toBe(
       `${urls.www}/app/settings/account`,
     );
-    // The regression itself, named: the site's front page is a landing page,
-    // and nobody manages an account on one.
-    expect(accountHref).not.toBe(urls.www);
-    expect(accountHref).not.toBe(`${urls.www}/`);
     // A new tab, never this one: this tab IS the browser.
     await expect(account.getByTestId("settings-account-link")).toHaveAttribute("target", "_blank");
     await page.screenshot({ path: `${SCREENSHOTS}/01-account-unavailable.png`, fullPage: true });

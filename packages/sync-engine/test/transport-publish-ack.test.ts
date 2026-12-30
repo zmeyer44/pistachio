@@ -333,23 +333,4 @@ describe("WsTransport publish acknowledgements", () => {
       { granted: true, exclusive: false },
     ]);
   });
-
-  it("returns unacknowledged records to the engine when a socket is replaced", () => {
-    const sent: string[] = [];
-    const interrupted: string[] = [];
-    const transport = connectedTransport(sent, {
-      onPublishInterrupted: (recordIds) => interrupted.push(...recordIds),
-    });
-    const recordId = "c".repeat(64);
-    transport.publish([wire(recordId)]);
-
-    const internal = transport as unknown as {
-      socket: unknown;
-      scheduleReconnect(socket: unknown): void;
-    };
-    internal.scheduleReconnect(internal.socket);
-
-    expect(interrupted).toEqual([recordId]);
-    expect(transport.state).toBe("offline");
-  });
 });

@@ -104,6 +104,15 @@ export function NotchApp({ picture = false, buttons = false, fan = false }: { pi
     };
   }, []);
 
+  // The nub drawn, main is told: it keeps this view off the screen until then, so the view is never an empty box in
+  // the page's corner (main's notchDrawn). Said once the first frame is in the page — after the layout effects below
+  // have put the nub where the frame has it — and by the nub's own view alone: its picture, the pill's buttons and
+  // the menu's fan are views of their own, put up later and by other words.
+  const drawn = frame !== null;
+  useEffect(() => {
+    if (drawn && !picture && !buttons && !fan) nativeApi()?.deskNotchDrawn();
+  }, [drawn, picture, buttons, fan]);
+
   // What of the nub is in the corner, as its motion draws it (swelling, settling, letting go of the corner for its
   // menu and coming back): the view's ground is cut to it — and the picture's outline, the glass's cut, in the same
   // frame. None of it there (the nub stands free, its menu out), nothing of the ground is left.

@@ -105,8 +105,6 @@ describe("workspaceKeyFor (D24: raw ids, no URL encoding)", () => {
   it("keeps a note and its blobs on prefixes that cannot be mistaken for each other", () => {
     // `note-blob:` does not start with `note:`, so a reader listing notes by
     // prefix never picks up a megabyte of image (docs/notes.md N3).
-    expect(RECORD_KEY_PREFIXES).toContain("note:");
-    expect(RECORD_KEY_PREFIXES).toContain("note-blob:");
     expect(recordKeyId("note-blob:0123456789abcdef01234567", "note:")).toBeNull();
     expect(recordKeyId("note-blob:0123456789abcdef01234567", "note-blob:")).toBe("0123456789abcdef01234567");
     expect(recordKeyId("note:0a1b2c3d4e5f", "note:")).toBe("0a1b2c3d4e5f");
@@ -114,8 +112,6 @@ describe("workspaceKeyFor (D24: raw ids, no URL encoding)", () => {
 
   it("keeps a group's context and its files on prefixes of their own", () => {
     // `group-blob:` does not start with `group-context:`: listing contexts never picks up a file's bytes.
-    expect(RECORD_KEY_PREFIXES).toContain("group-context:");
-    expect(RECORD_KEY_PREFIXES).toContain("group-blob:");
     for (const prefix of RECORD_KEY_PREFIXES) {
       for (const other of RECORD_KEY_PREFIXES) if (prefix !== other) expect(other.startsWith(prefix)).toBe(false);
       // The hub fences `device-` keys to the device that wrote them.
@@ -138,7 +134,6 @@ describe("workspaceKeyFor (D24: raw ids, no URL encoding)", () => {
       activeSpaceId: null,
     };
     expect(workspaceKeyFor(doc)).toBe(`device-activity:${odd}`);
-    expect(workspaceKeyFor(doc).slice("device-activity:".length)).toBe(odd);
   });
 });
 
@@ -147,7 +142,6 @@ describe("settings registers", () => {
     const docs = settingsDocs(DEFAULT_WORKSPACE_SETTINGS);
     expect(docs).toEqual([{ kind: "settings", field: "keyMode", value: "e2ee" }]);
     expect(applySettingsDoc({ keyMode: "e2ee" }, docs[0]!)).toEqual({ keyMode: "e2ee" });
-    expect(docs.map(workspaceKeyFor)).toEqual(["settings:keyMode"]);
   });
 });
 

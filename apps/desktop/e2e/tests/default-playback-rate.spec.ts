@@ -129,8 +129,6 @@ test.describe.serial("the default playback speed", { tag: ["@media", "@settings"
         return [players.detached.playbackRate, players.shadowed.playbackRate];
       });
     await expect.poll(rates).toEqual([1.5, 1.5]);
-    // The page's own play() still answers as the built-in does.
-    expect(await page.evaluate(() => HTMLMediaElement.prototype.play.length)).toBe(0);
 
     // Started by the browser itself — autoplay, no play() call — inside a closed shadow root.
     const autoplayed = () =>

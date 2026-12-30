@@ -125,6 +125,15 @@ If signing fails partway with a `codesign` error on a random file, a previous
 build of the app is probably still running and holding files open. Quit it,
 `rm -rf apps/desktop/dist/mac-arm64`, and rerun.
 
+One `codesign` error is retried for you: "The timestamp service is not
+available". Signing asks Apple's timestamp server several hundred times in a
+row and the server drops a request now and then, which used to fail the whole
+build. `dist:mac` signs through `apps/desktop/scripts/codesign-retry/codesign`,
+which tries that one signature again (up to five times, a few seconds apart)
+and passes every other error through. `dist/codesign-retry.log` lists the
+retries; a slow signing step with lines appearing there is the server being
+slow, not a hang.
+
 ### 3. Verify
 
 ```sh
@@ -186,6 +195,28 @@ Confirm it is public and the size matches:
 ```sh
 curl -sI https://pub-68b47b2a682a4b2f8b6bb9a2df285ec5.r2.dev/releases/Pistachio-<version>-arm64.dmg
 ```
+
+#### Optional cleanup after verification and upload
+
+Once the checks in steps 3 and 4 pass, you can reclaim space in
+`apps/desktop/dist/`. Run these commands from the repository root in the
+same shell you used for the upload. Building a release never prunes files.
+
+```sh
+pnpm --filter @pistachio/desktop prune:releases          # preview local candidates
+pnpm --filter @pistachio/desktop prune:releases --apply  # check R2 and remove eligible local files
+```
+
+The default keeps the current version, all newer versions, and the three
+newest older versions. Set `PISTACHIO_KEEP_RELEASES` to a nonnegative whole
+number to change how many older versions to keep. Use `0` to keep no older
+versions or `all` to disable cleanup. Blank or invalid values stop the command.
+
+Before deleting anything, `--apply` checks that the published feed matches
+the local feed for this version and that R2 lists the current DMG, ZIP and
+ZIP blockmap at their local sizes. It skips any older DMG, ZIP or blockmap
+whose name and size do not match an object in the bucket. The feed, logs,
+directories and unrelated files stay in place.
 
 #### Rehearsing an update without publishing
 

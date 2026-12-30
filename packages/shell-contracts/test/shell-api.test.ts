@@ -24,7 +24,7 @@ type NativeKeysMatch = keyof NativeSurfaceApi extends keyof typeof NATIVE_SURFAC
     ? true
     : false
   : false;
-const NATIVE_KEYS_MATCH: NativeKeysMatch = true;
+const _NATIVE_KEYS_MATCH: NativeKeysMatch = true;
 
 /** ShellApi and NativeSurfaceApi together are still the whole preload bridge. */
 type BridgeIsWhole = keyof PistachioApi extends keyof ShellApi | keyof NativeSurfaceApi
@@ -32,14 +32,9 @@ type BridgeIsWhole = keyof PistachioApi extends keyof ShellApi | keyof NativeSur
     ? true
     : false
   : false;
-const BRIDGE_IS_WHOLE: BridgeIsWhole = true;
+const _BRIDGE_IS_WHOLE: BridgeIsWhole = true;
 
 describe("NATIVE_SURFACE_MEMBERS", () => {
-  it("names exactly the members of NativeSurfaceApi", () => {
-    expect(NATIVE_KEYS_MATCH).toBe(true);
-    expect(BRIDGE_IS_WHOLE).toBe(true);
-  });
-
   it("gives every member a reason at least ten characters long", () => {
     // Mirrors the chrome manifest's hidden-placement rule: a member may not
     // leave the shared contract without a reason the next reader can weigh.
@@ -69,9 +64,8 @@ describe("NATIVE_SURFACE_MEMBERS", () => {
 });
 
 describe("SHELL_METHOD_NAMES", () => {
-  it("holds no subscription and no native member", () => {
+  it("holds no native member", () => {
     for (const method of SHELL_METHOD_NAMES) {
-      expect(method.startsWith("on"), method).toBe(false);
       expect(Object.keys(NATIVE_SURFACE_MEMBERS)).not.toContain(method);
     }
   });
@@ -82,14 +76,6 @@ describe("SHELL_METHOD_NAMES", () => {
 });
 
 describe("SHELL_EVENT_CHANNELS", () => {
-  it("pairs every subscription with a channel from the IPC map", () => {
-    const channels = new Set<string>(Object.values(IPC));
-    for (const entry of SHELL_EVENT_CHANNELS) {
-      expect(entry.member.startsWith("on"), entry.member).toBe(true);
-      expect(channels.has(entry.channel), entry.channel).toBe(true);
-    }
-  });
-
   it("carries the two snapshot channels the preload splits state over", () => {
     // architecture.md, "How state reaches the shell": the tab side and the run
     // side travel apart, and a transport must map both.

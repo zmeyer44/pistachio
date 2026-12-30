@@ -1474,6 +1474,11 @@ export interface NativeSurfaceApi {
   getDeskNotch(): Promise<DeskNotchFrame | null>;
   /** Notch view only: every change to it. */
   onDeskNotch(listener: (frame: DeskNotchFrame | null) => void): () => void;
+  /**
+   * Notch view only: its page has drawn the nub. Main keeps the view off screen until it hears this (and again after
+   * the page loads anew), so the view is never an empty box over the page's corner, taking the presses there.
+   */
+  deskNotchDrawn(): void;
   /** Notch view only: the pointer coming and going, and a press. */
   sendDeskNotchInput(input: DeskNotchInput): void;
   /** Shell only: those, relayed by main to the desk's Bar. */
@@ -1752,6 +1757,7 @@ export const NATIVE_SURFACE_MEMBERS = {
   setDeskBarView: "Places the native prompt view over the live desk pages.",
   getDeskNotch: "The native notch view's own read of the notch.",
   onDeskNotch: "The native notch view's own subscription to the notch.",
+  deskNotchDrawn: "The native notch view's word that it has something to show; only main places native views.",
   sendDeskNotchInput: "Relays the pointer and presses out of the native notch view.",
   onDeskNotchInput: "Receives the native notch view's pointer and presses.",
   setDeskShelf: "Places the native shelf view over the live desk pages under the parked windows.",
@@ -1950,6 +1956,7 @@ export const IPC = {
   deskBarViewSet: "pistachio:desk-bar-view-set",
   deskNotchGet: "pistachio:desk-notch-get",
   deskNotchChanged: "pistachio:desk-notch-changed",
+  deskNotchDrawn: "pistachio:desk-notch-drawn",
   deskNotchInput: "pistachio:desk-notch-input",
   deskShelfSet: "pistachio:desk-shelf-set",
   deskShelfGet: "pistachio:desk-shelf-get",

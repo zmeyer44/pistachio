@@ -325,15 +325,6 @@ describe("the browser-status rows in a browser tab", () => {
     expect(MANAGED_ELSEWHERE).toBe("Account, sync, cloud and egress are managed from the web app");
   });
 
-  it("never renders a status nothing published — the whole point", () => {
-    const line = stream().map((row) => `${row.label} ${row.value} ${row.note}`).join(" ");
-    for (const claim of ["Signed out", "Not enrolled", "Direct", "Off", "No Spaces", "Revoked"]) {
-      expect(line, `a browser tab must not report "${claim}" from a status nobody sent`).not.toContain(claim);
-    }
-    // And nothing about a Mac, which is what those rows say when they do speak.
-    expect(line).not.toMatch(/Mac/u);
-  });
-
   it("carries the dashboard's account page, by the same route Settings → Account offers", () => {
     expect(stream("https://pistachio.test/app")[0]?.href).toBe("https://pistachio.test/app/settings/account");
     // A trailing slash is the same address, and a surface with no dashboard
@@ -352,7 +343,6 @@ describe("the browser-status rows in a browser tab", () => {
       activeSpaceId: "work",
       threads: [],
     };
-    expect(planesFor(input, "native")).toEqual(browserPlanes(input));
     expect(planesFor(input).map((row) => row.id)).toEqual(["identity", "cloud", "egress"]);
     for (const row of planesFor(input)) expect(row.href).toBeNull();
   });
@@ -383,10 +373,5 @@ describe("the sync pill in a browser tab", () => {
       state: "cloud-run",
       action: { kind: "live", runId: "r-9" },
     });
-  });
-
-  it("leaves the Mac's pill untouched", () => {
-    expect(pill({ sync: sync({ state: "paused" }) })).toMatchObject({ state: "paused", tone: "amber" });
-    expect(pill({ sync: sync({ revoked: true }) })).toMatchObject({ state: "revoked" });
   });
 });

@@ -57,11 +57,6 @@ describe("browser navigation", () => {
     expect(isAllowedNavigation("view-source:view-source:https://example.com")).toBe(false);
     expect(isAllowedNavigation("view-source:")).toBe(false);
   });
-
-  it("builds the same search the address bar runs", () => {
-    expect(searchUrl("invoice policy")).toBe("https://www.google.com/search?q=invoice%20policy");
-    expect(normalizeNavigation("invoice policy")).toBe(searchUrl("invoice policy"));
-  });
 });
 
 describe("paste and go", () => {

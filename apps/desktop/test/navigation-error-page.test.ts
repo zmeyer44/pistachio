@@ -18,7 +18,6 @@ describe("navigation error page", () => {
     const html = navigationErrorHtml(refused);
     expect(html).toContain("127.0.0.1:59998 refused to connect");
     expect(html).toContain("Nothing is answering at this address");
-    expect(html).not.toContain("pistachio:tab-navigate");
   });
 
   it("keeps the Chromium code behind a details disclosure", () => {

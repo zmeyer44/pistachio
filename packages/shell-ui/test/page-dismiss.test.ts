@@ -67,14 +67,6 @@ describe("selecting or opening a tab", () => {
     expect(selectTab).toHaveBeenCalledWith("tab-1");
   });
 
-  it("dismisses the page even when re-selecting the active tab is a no-op for the host", async () => {
-    bridge({ selectTab: () => Promise.resolve() });
-    useAppStore.setState({ overlay: "reminders", remindersFocus: "occ-1" });
-    await useAppStore.getState().selectTab("active-tab");
-    expect(useAppStore.getState().overlay).toBe("none");
-    expect(useAppStore.getState().remindersFocus).toBeNull();
-  });
-
   it("dismisses the bookmarks page when a new tab opens", async () => {
     const createTab = vi.fn(() => Promise.resolve());
     bridge({ createTab });

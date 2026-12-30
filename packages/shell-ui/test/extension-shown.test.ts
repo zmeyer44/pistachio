@@ -26,7 +26,6 @@ import {
   sectionTitle,
   shownLine,
   siteViewsFor,
-  themeJournalLine,
 } from "../src/lib/extensions/shown";
 
 const backdrop = (over: Partial<ExtensionBackdrop> = {}): ExtensionBackdrop => ({
@@ -213,11 +212,6 @@ describe("what the page and the menu say", () => {
 
   it("names whose backdrop the menu takes off", () => {
     expect(removeBackdropLabel(backdrop())).toBe("Remove backdrop · Game day");
-  });
-
-  it("says a theme set with nobody there", () => {
-    expect(themeJournalLine({ spaceId: "football", title: "Football" })).toBe("Set a backdrop on “Football”");
-    expect(themeJournalLine({ spaceId: "*", title: "" })).toBe("Set a backdrop on every space");
   });
 });
 

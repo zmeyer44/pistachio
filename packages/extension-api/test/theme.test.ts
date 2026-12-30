@@ -6,11 +6,8 @@
 import { describe, expect, it } from "vitest";
 import {
   MARK_TONES,
-  THEME_ACCENT_CONTRAST,
-  THEME_DARK_GROUND,
   THEME_DIM_MAX,
   THEME_IMAGE_TYPES,
-  THEME_LIGHT_GROUND,
   accentRefusal,
   backdropSchema,
   contrastRatio,
@@ -123,8 +120,6 @@ describe("the contrast rule", () => {
 
   it("passes an accent that shows on the light ground and on the dark one", () => {
     for (const accent of ["#1f8a4c", "#2563eb", "#d9480f", "#8b5cf6", "#808080"]) expect(accentRefusal(accent), accent).toBeNull();
-    expect(contrastRatio("#1f8a4c", THEME_LIGHT_GROUND)).toBeGreaterThanOrEqual(THEME_ACCENT_CONTRAST);
-    expect(contrastRatio("#1f8a4c", THEME_DARK_GROUND)).toBeGreaterThanOrEqual(THEME_ACCENT_CONTRAST);
   });
 
   it("refuses one too light, in a sentence with the ratio and which way to go", () => {

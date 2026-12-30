@@ -148,9 +148,14 @@ test.describe.serial("the agent works in the person's tab, asked at the desk's B
     await expect(shell.getByTestId("desk-window")).toHaveCount(1);
     await captureWindow(app, "02-human-desk-window.png");
 
-    const viewCountBefore = await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0]?.contentView.children.length ?? 0,
-    );
+    // (The pages' views only. The chrome views are children too, and some are attached a moment after
+    // launch — counted, they made this 7 before and 10 after on every run; one not yet loaded has no URL.)
+    const viewCountBefore = await app.evaluate(({ BrowserWindow }, hashes) => {
+      const isChromeView = (url: string): boolean => url === "" || Object.values(hashes).some((hash) => url.endsWith(hash));
+      return (BrowserWindow.getAllWindows()[0]?.contentView.children ?? []).filter(
+        (child) => "webContents" in child && !isChromeView((child as WebContentsView).webContents.getURL()),
+      ).length;
+    }, CHROME_VIEW_HASHES);
 
     // The conversation acts in the selected tab and can be interrupted without a
     // handoff. Send is a message button: it stays disabled until one is written.
@@ -177,7 +182,7 @@ test.describe.serial("the agent works in the person's tab, asked at the desk's B
     const boundary = await app.evaluate(async ({ BrowserWindow }, hashes) => {
       const window = BrowserWindow.getAllWindows()[0];
       if (window === undefined) throw new Error("Pistachio window is unavailable");
-      const isChromeView = (url: string): boolean => Object.values(hashes).some((hash) => url.endsWith(hash));
+      const isChromeView = (url: string): boolean => url === "" || Object.values(hashes).some((hash) => url.endsWith(hash));
       const views = window.contentView.children.filter(
         (child): child is WebContentsView =>
           "webContents" in child && !isChromeView((child as WebContentsView).webContents.getURL()),
@@ -196,7 +201,7 @@ test.describe.serial("the agent works in the person's tab, asked at the desk's B
         memo: document.querySelector('#memo').value,
       })`);
       return {
-        viewCount: window.contentView.children.length,
+        viewCount: views.length,
         url: controlledView.webContents.getURL(),
         sessionValues,
       };

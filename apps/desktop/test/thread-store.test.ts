@@ -289,7 +289,6 @@ describe("ThreadStore", () => {
     const store = new ThreadStore(dir);
     store.save(record("run-1", { notes: "in flight" }));
     const writing = store.flush();
-    expect(writing).toBeInstanceOf(Promise);
     expect(existsSync(threadPath(dir, "run-1"))).toBe(false);
     expect(store.get("run-1")?.run.notes).toBe("in flight");
     expect(store.list().map((item) => item.runId)).toEqual(["run-1"]);

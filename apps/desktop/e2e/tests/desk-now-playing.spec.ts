@@ -18,6 +18,7 @@ import { deskPipSlot } from "@pistachio/shell-contracts/desk";
 import type { PistachioApi } from "@pistachio/shell-contracts/ipc";
 import type { BrowserMediaInfo } from "@pistachio/shell-contracts/media";
 import { demoPortalHtml, demoToneWav } from "../../src/main/demo-page";
+import { closeApp } from "./chrome-harness";
 import { box, createGroup, createTab, launchDesk, openMore, openTabs, screenshots, selectSpace, selectTab, settled, showFrame, snapshot, type Box } from "./desk-harness";
 
 let server: Server;
@@ -57,19 +58,6 @@ const capture = screenshots("desk-now-playing", ["pip"]);
 const call = <T>(shell: Page, run: (pistachio: PistachioApi) => Promise<T>): Promise<T> => shell.evaluate(`(${run.toString()})(window.pistachio)`) as Promise<T>;
 const mediaOf = async (shell: Page, tabId: string): Promise<BrowserMediaInfo | null> =>
   (await call(shell, (pistachio) => pistachio.getMedia())).find((item) => item.tabId === tabId) ?? null;
-
-/** Force-close capture fixtures if Electron does not finish quitting. */
-async function closeApp(app: ElectronApplication): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const killAfter = new Promise<void>((done) => {
-    timer = setTimeout(() => {
-      app.process().kill("SIGKILL");
-      done();
-    }, 10_000);
-  });
-  await Promise.race([app.close(), killAfter]);
-  if (timer !== undefined) clearTimeout(timer);
-}
 
 async function pageAt(app: ElectronApplication, url: string): Promise<Page> {
   await expect.poll(() => app.windows().some((page) => page.url() === url)).toBe(true);

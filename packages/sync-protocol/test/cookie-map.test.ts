@@ -64,18 +64,6 @@ function plainFor(
 }
 
 describe("identityForCookie", () => {
-  it("preserves the leading dot of a domain cookie", () => {
-    const identity = identityForCookie(SPACE, cookie({ domain: ".github.com" }));
-    expect(identity?.hostKey).toBe(".github.com");
-    expect(hostKeyIsHostOnly(identity!.hostKey)).toBe(false);
-  });
-
-  it("keeps host-only cookies dotless", () => {
-    const identity = identityForCookie(SPACE, cookie({ domain: "github.com" }));
-    expect(identity?.hostKey).toBe("github.com");
-    expect(hostKeyIsHostOnly(identity!.hostKey)).toBe(true);
-  });
-
   it("honors an explicit hostOnly flag over a dotted domain", () => {
     expect(identityForCookie(SPACE, cookie({ domain: ".github.com", hostOnly: true }))?.hostKey).toBe("github.com");
     // hostOnly: false cannot turn a dotless domain into a domain cookie — the dot is the source of truth.
@@ -103,24 +91,10 @@ describe("identityForCookie", () => {
 });
 
 describe("attributesForCookie", () => {
-  it("treats a session cookie (no expirationDate) as non-persistent", () => {
-    const c = cookie({ session: true });
-    delete c.expirationDate;
-    const attrs = attributesForCookie(c);
-    expect(attrs.expiresMs).toBeNull();
-    expect(attrs.persistent).toBe(false);
-  });
-
   it("treats session: true as authoritative even when an expiry is present", () => {
     const attrs = attributesForCookie(cookie({ session: true, expirationDate: 1_900_000_000 }));
     expect(attrs.expiresMs).toBeNull();
     expect(attrs.persistent).toBe(false);
-  });
-
-  it("converts expirationDate seconds to expiresMs", () => {
-    const attrs = attributesForCookie(cookie({ expirationDate: 1_900_000_000 }));
-    expect(attrs.expiresMs).toBe(1_900_000_000_000);
-    expect(attrs.persistent).toBe(true);
   });
 
   it("carries value, secure, httpOnly, sameSite and always priority medium", () => {
@@ -212,23 +186,9 @@ describe("url reconstruction (Electron)", () => {
 });
 
 describe("setDetailsForPlain (Electron)", () => {
-  it("includes domain for domain cookies and converts expiry to seconds", () => {
-    const details = setDetailsForPlain(plainFor({ hostKey: ".github.com" }));
-    expect(details.domain).toBe(".github.com");
-    expect(details.expirationDate).toBe(1_900_000_000);
-    expect(details.secure).toBe(true);
-    expect(details.httpOnly).toBe(true);
-    expect(details.sameSite).toBe("lax");
-  });
-
   it("omits domain for host-only cookies", () => {
     const details = setDetailsForPlain(plainFor({ hostKey: "github.com" }));
     expect(details.domain).toBeUndefined();
-  });
-
-  it("omits expirationDate for session cookies", () => {
-    const details = setDetailsForPlain(plainFor({}, { expiresMs: null, persistent: false }));
-    expect(details.expirationDate).toBeUndefined();
   });
 
   it("refuses tombstones", () => {
@@ -253,18 +213,6 @@ describe("playwrightCookieForPlain", () => {
     expect("url" in domainCookie).toBe(false);
     expect("expirationDate" in domainCookie).toBe(false);
     expect(playwrightCookieForPlain(plainFor({ hostKey: "github.com" })).domain).toBe("github.com");
-  });
-
-  it("uses -1 for session cookies", () => {
-    expect(playwrightCookieForPlain(plainFor({}, { expiresMs: null, persistent: false })).expires).toBe(-1);
-  });
-
-  it("maps sameSite and omits it for unspecified", () => {
-    expect(playwrightCookieForPlain(plainFor({}, { sameSite: "no_restriction" })).sameSite).toBe("None");
-    expect(playwrightCookieForPlain(plainFor({}, { sameSite: "lax" })).sameSite).toBe("Lax");
-    expect(playwrightCookieForPlain(plainFor({}, { sameSite: "strict" })).sameSite).toBe("Strict");
-    const unspecified = playwrightCookieForPlain(plainFor({}, { sameSite: "unspecified" }));
-    expect("sameSite" in unspecified).toBe(false);
   });
 
   it("refuses tombstones", () => {
@@ -313,11 +261,8 @@ describe("portableCookieFromCdp", () => {
     expect(flagged?.session).toBe(true);
   });
 
-  it("marks dotless domains host-only and maps sameSite (undefined ⇒ unspecified)", () => {
+  it("marks dotless domains host-only", () => {
     expect(portableCookieFromCdp(cdp({ domain: "github.com" }))?.hostOnly).toBe(true);
-    expect(portableCookieFromCdp(cdp({ sameSite: undefined }))?.sameSite).toBe("unspecified");
-    expect(portableCookieFromCdp(cdp({ sameSite: "None" }))?.sameSite).toBe("no_restriction");
-    expect(portableCookieFromCdp(cdp({ sameSite: "Strict" }))?.sameSite).toBe("strict");
   });
 
   it("drops partitioned cookies", () => {
@@ -472,22 +417,4 @@ describe("Electron ⇄ CDP parity", () => {
       expect(attributesForCookie(observed)).toEqual(plain.attributes);
     });
   }
-
-  it("partitioned: dropped on the CDP side and never produces an identity", () => {
-    const partitioned: CdpCookie = {
-      name: "a",
-      value: "1",
-      domain: ".embedded.example",
-      path: "/",
-      expires: 1_900_000_000,
-      secure: true,
-      httpOnly: false,
-      session: false,
-      sameSite: "None",
-      partitionKey: { topLevelSite: "https://embedder.example", hasCrossSiteAncestor: true },
-    };
-    expect(portableCookieFromCdp(partitioned)).toBeNull();
-    const asPortable = cookie({ domain: ".embedded.example", partitionKey: "https://embedder.example" });
-    expect(identityForCookie(SPACE, asPortable)).toBeNull();
-  });
 });

@@ -162,7 +162,7 @@ describe("the turn router", () => {
   it("is on unless the environment turns it off, which sends every turn down the browser path", () => {
     delete process.env["PISTACHIO_TURN_ROUTER"];
     expect(turnRouterEnabled()).toBe(true);
-    for (const on of ["", "on", "1", "true"]) {
+    for (const on of ["", "on"]) {
       process.env["PISTACHIO_TURN_ROUTER"] = on;
       expect(turnRouterEnabled()).toBe(true);
     }

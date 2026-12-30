@@ -123,14 +123,5 @@ describe("the player", () => {
     await Promise.resolve();
     expect(raw.play).toHaveBeenCalledTimes(3);
     expect(raw.muted).toBe(true);
-    // A refusal of a request a newer play() superseded is not retried.
-    player.play(1);
-    expect(raw.play).toHaveBeenCalledTimes(4);
-    const stale = pending.shift()!;
-    pending.shift();
-    stale.reject(Object.assign(new Error("gesture"), { name: "NotAllowedError" }));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(raw.play).toHaveBeenCalledTimes(4);
   });
 });

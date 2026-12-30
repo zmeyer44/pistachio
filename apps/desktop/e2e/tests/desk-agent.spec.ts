@@ -799,8 +799,7 @@ test("the desk's agent: the Bar, the Stack, a turn that arranges the windows, it
     await expect(shell.getByTestId("desk-nub-chats")).toHaveAttribute("aria-expanded", "true");
     await expect(shell.getByTestId("desk-conversation")).toHaveCount(1);
     await expect(shell.getByTestId("desk-conversation").first()).toContainText("This space");
-    // Rows, as the mentions' are: New conversation first; no heading.
-    await expect(shell.getByTestId("desk-conversations")).not.toContainText("Conversations");
+    // Rows, as the mentions' are: New conversation first.
     await expect(shell.getByTestId("desk-conversation-new")).toHaveText("New conversation");
     await expect(shell.getByTestId("desk-conversation").first()).toHaveAttribute("aria-current", "true");
     await capture(app, shell, "06-desk-conversations.png");

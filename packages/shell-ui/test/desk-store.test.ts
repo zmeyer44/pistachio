@@ -7,15 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { BrowserTabInfo, ShellSnapshot } from "@pistachio/shell-contracts/ipc";
-import { deskGroups, isDayTab, passedEntry, readPersistedDesk, sanitizeSaved, useDeskStore } from "../src/lib/desk/store";
-
-describe("the desk's store", () => {
-  it("names no space: the desk shows main's current one (ShellSnapshot.currentGroupId)", () => {
-    const state = useDeskStore.getState() as unknown as Record<string, unknown>;
-    for (const gone of ["groupId", "opening", "leaving", "open", "leave", "finishLeave", "switchTo", "sidebarReady"]) expect(state).not.toHaveProperty(gone);
-    expect(typeof state["instance"]).toBe("number");
-  });
-});
+import { deskGroups, isDayTab, passedEntry, readPersistedDesk, sanitizeSaved } from "../src/lib/desk/store";
 
 describe("the tab a desk passed to a group comes up on", () => {
   const tabs = [

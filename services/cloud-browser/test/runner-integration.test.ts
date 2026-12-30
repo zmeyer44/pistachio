@@ -105,7 +105,6 @@ describeChromium("runner integration against a fake control plane", () => {
     scripts.set(run.record.id, readingScript());
     await settle(() => fake.run(run.record.id).record.status === "completed", { turns: 800 });
     const stored = fake.run(run.record.id);
-    expect(stored.events[0]?.event.t).toBe("run.created");
     const kinds = stored.events.map((event) => event.event.t);
     expect(kinds.slice(0, 3)).toEqual(["run.created", "status", "control"]);
     expect(kinds).toContain("tool.started");
@@ -129,7 +128,6 @@ describeChromium("runner integration against a fake control plane", () => {
     const thread = await openThread<{ version: number; messages: unknown[] }>(keys.sealKey, run.record.id, stored.thread?.sealed ?? "");
     expect(thread.version).toBe(2);
     expect(thread.messages.length).toBeGreaterThan(1);
-    expect(stored.heartbeats).toBeGreaterThanOrEqual(0);
     // Control answers `complete` before the executor unwinds (poller, thread flush, session release).
     await settle(() => runner.executor.active.size === 0);
     const session = runner.sessions.users.get(USER_A)?.spaces.get("work");

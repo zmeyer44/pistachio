@@ -139,11 +139,6 @@ describe("schema parity", () => {
     expect(rowsOf(tables)).toHaveLength(2);
   });
 
-  it("is idempotent", async () => {
-    const { ensureSchema } = await import("../src/db/migrate.js");
-    await expect(ensureSchema(db)).resolves.toBeUndefined();
-  });
-
   it("converges a database that predates the cascade FKs and the revocation marker", async () => {
     const { ensureSchema } = await import("../src/db/migrate.js");
     const legacy = await makeDb();

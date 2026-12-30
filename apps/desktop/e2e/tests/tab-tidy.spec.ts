@@ -286,7 +286,6 @@ test("a new tab leaves Tidy's space Tidy's; a tab moved to another Profile leave
     await expect.poll(async () => (await snapshot(shell)).tabGroups.find((candidate) => candidate.id === made.id)?.tabIds.length).toBe(3);
     expect((await snapshot(shell)).tabGroups.find((candidate) => candidate.id === made.id)?.origin).toBe("auto");
     const grown = (await snapshot(shell)).tabGroups.find((candidate) => candidate.id === made.id);
-    expect(grown?.tabIds).toHaveLength(3);
 
     // ── Moving a group's FIRST tab to another Space leaves the group, and the rest of it, where they were ──
     const targetSpaceId = await shell.evaluate(async () => {

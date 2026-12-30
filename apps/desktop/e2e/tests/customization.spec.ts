@@ -104,8 +104,6 @@ test("themes and shortcut bindings customize the live Electron window", { tag: [
     await expect(shell.getByTestId("desk-surface")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(shell.getByTestId("sidebar-chrome")).toHaveCSS("backdrop-filter", "none");
     await expect(shell.getByTestId("sidebar-chrome")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(shell.getByTestId("side-rail")).toHaveCount(0);
-    await expect(shell.getByTestId("status-footer")).toHaveCount(0);
     await captureWindow(app, "01-desktop-glass-on.png", settings);
 
     // Turning glass off restores a genuinely opaque native window without recreating it.

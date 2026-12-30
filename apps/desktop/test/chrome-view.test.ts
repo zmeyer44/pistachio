@@ -361,13 +361,36 @@ describe("chrome views whose renderer died", () => {
     expect(all.every((contents) => contents.crashed && contents.reloads === 3)).toBe(true);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("not brought back again"));
   });
+});
 
-  it("a renderer let go as the window closes is not brought back", async () => {
-    const { host, find, notch, all, die, recovered } = await loadedGroup();
-    for (const view of [host, find, notch]) view.destroy();
-    die("clean-exit");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(recovered).not.toHaveBeenCalled();
-    expect(all.every((contents) => contents.reloads === 0)).toBe(true);
+describe("a chrome view waiting on its page", () => {
+  it("is off the screen though shown, in its place among the views, and on it once its page has something to show", () => {
+    const window = fakeWindow();
+    const notch = new ChromeOverlayView(window as never, { id: "notch", preload: "/preload.cjs" });
+    const notice = new ChromeOverlayView(window as never, { id: "notice", preload: "/preload.cjs" });
+    notch.setWaiting(true);
+    notch.setSlot({ x: 0, y: 0, width: 40, height: 40 });
+    notch.setShown(true);
+    // Not there to see or to press — but standing, as far as its place among the views goes.
+    expect(notch.onScreen).toBe(false);
+    expect(notch.stands).toBe(true);
+    notch.raise();
+    // A view that comes up meanwhile lies over it…
+    notice.setSlot({ x: 0, y: 0, width: 40, height: 40 });
+    notice.setShown(true);
+    notice.raise();
+    // …and still does once the page has drawn: showing it does not raise it.
+    notch.setWaiting(false);
+    expect(notch.onScreen).toBe(true);
+    expect(window.children.map((view) => view.webContents)).toEqual([notch.webContents, notice.webContents]);
+    // Waiting again (its page loaded anew), off again; veiled or hidden, it does not stand.
+    notch.setWaiting(true);
+    expect(notch.onScreen).toBe(false);
+    expect(notch.stands).toBe(true);
+    notch.setVeiled(true);
+    expect(notch.stands).toBe(false);
+    notch.setVeiled(false);
+    notch.setShown(false);
+    expect(notch.stands).toBe(false);
   });
 });

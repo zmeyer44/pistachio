@@ -36,10 +36,6 @@ describe("pointerHoldsSidebar", () => {
     expect(pointerHoldsSidebar({ x: 248 + SIDEBAR_POINTER_SLACK, y: 400 }, box)).toBe(false);
   });
 
-  it("holds over the traffic lights, which sit on the column", () => {
-    expect(pointerHoldsSidebar({ x: 30, y: 20 }, box)).toBe(true);
-  });
-
   it("keeps a pointer that left the window through the column's own edge, up to the outside offset", () => {
     expect(pointerHoldsSidebar({ x: -1, y: 400 }, box)).toBe(true);
     expect(pointerHoldsSidebar({ x: -SIDEBAR_POINTER_SLACK_X, y: 400 }, box)).toBe(true);

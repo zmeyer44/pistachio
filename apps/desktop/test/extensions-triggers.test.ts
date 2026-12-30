@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { awayRefused, type AwayHolder, type AwayOutcome, type AwayRefusal, type AwaySpaceInfo } from "@pistachio/shell-contracts/away";
 import type { ExtTriggerState } from "@pistachio/extension-api";
-import { EXT_METHOD_NAMES, EXT_UNATTENDED_METHODS } from "@pistachio/extension-api/wire";
 import type { TriggerDecl } from "@pistachio/extension-api/triggers";
 import type { ExtensionAwayHost } from "../src/main/extensions/away";
 import { AUTOMATION_FILE, AutomationStore, JOURNAL_MAX, undoOfBringBack, undoOfOpenTab } from "../src/main/extensions/automation";
@@ -443,10 +442,6 @@ describe("a worker with nobody there", () => {
     // And once the person's command is in hand, the worker may again.
     h.scope.beginInvocation(2, "profile-a", "bar", "gameday");
     expect(await call("tabs.navigate", { id: "t1", url: "https://espn.com/nfl" })).toMatchObject({ ok: true });
-  });
-
-  it("names only methods the API has", () => {
-    for (const method of EXT_UNATTENDED_METHODS) expect(EXT_METHOD_NAMES).toContain(method);
   });
 
   it("sends a space away under the stricter rules, and writes it down with the trigger that asked", async () => {

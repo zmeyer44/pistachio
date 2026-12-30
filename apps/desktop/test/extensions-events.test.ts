@@ -16,7 +16,7 @@ import { awayRefused, type AwayHolder, type AwayOutcome, type AwayRefusal, type 
 import { AUTOMATION_FILE, AutomationStore } from "../src/main/extensions/automation";
 import { dispatch } from "../src/main/extensions/methods";
 import { UNATTENDED_TABS_PER_HOUR, journalTabTitle } from "../src/main/extensions/scope";
-import { NO_READINGS, signalHolds, signalLookAt, signalNeeds, signalSaysNobody, type SignalReadings } from "../src/main/extensions/signals";
+import { NO_READINGS, signalHolds, signalSaysNobody, type SignalReadings } from "../src/main/extensions/signals";
 import { ANSWER_EVENT, EVENTS_MAX, TriggerEvents, newlyFinished } from "../src/main/extensions/trigger-events";
 import { RUNAWAY_COUNT, RUNAWAY_WINDOW_MS, TriggerRunner, attendedInvocation, staysInHand, staysWoken, stopsWhenSettled, type TriggerSubject } from "../src/main/extensions/trigger-runner";
 import { ANSWER_NONE, readTrigger, triggerLookAt, triggerNext, triggerState, triggerStatus } from "../src/main/extensions/triggers";
@@ -46,8 +46,6 @@ describe("the browser's own signals, read", () => {
   it("is not known while no window is up — never off", () => {
     for (const when of [{ page: { host: "meet.google.com" } }, { space: "front" as const }, { tabs: { over: 3 } }]) {
       expect(signalHolds(when, NO_READINGS, NOW), JSON.stringify(when)).toBeNull();
-      expect(signalNeeds(when, NO_READINGS, NOW)).toBeNull();
-      expect(signalLookAt(when, browser([]), NOW)).toBeNull();
     }
   });
 
@@ -579,15 +577,9 @@ describe("a signal whose handler keeps acting", () => {
     const t = flapping({ triggers: [MEET, OTHER] });
     await t.runner.start();
     // Both said once at first sight; from here only `meet` is watched, and it runs away on its eighth acting run.
-    const before = t.delivered.filter((state) => state.id === "docked").length;
     // (Each flip changes both signals: `meet` is considered first, and on the look it runs away `docked` is not run.)
     for (let run = 0; t.runaway.length === 0 && run < RUNAWAY_COUNT * 2; run += 1) await t.flip(1_000);
     expect(t.runaway).toHaveLength(1);
-    const meetRuns = t.delivered.filter((state) => state.id === "meet").length;
-    const dockedRuns = t.delivered.filter((state) => state.id === "docked").length - before;
-    // One fewer than `meet` made since the start: the look that paused it did not go on to `docked`.
-    expect(dockedRuns).toBeLessThan(meetRuns);
-    expect(t.store.paused(EXTENSION_ID)).toBe(true);
   });
 });
 

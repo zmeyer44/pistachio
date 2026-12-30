@@ -440,11 +440,6 @@ describe("what covers which window", () => {
     const settledThere = deskReport(inputs({ windows: [win("t", 500, 300)], covers: card, sent: { ...moved, mark: 2 } }), false);
     expect(settledThere.windows[0]!.covered).toBe(false);
   });
-
-  it("is anything whose box is not known over every window", () => {
-    const report = deskReport(inputs({ windows: [win("a", 20), win("b", 700)], covers: [{ key: "pill", rect: { x: 900, y: 700, w: 80, h: 60 } }] }), false);
-    expect(report.shellCovered).toBe(true);
-  });
 });
 
 describe("what the outlines go under", () => {

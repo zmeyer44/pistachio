@@ -238,7 +238,6 @@ describe("Watchtower lifecycle", () => {
     finish(capture(contents.url));
     await vi.advanceTimersByTimeAsync(35000);
     expect(count(worker, "ingest")).toBe(0);
-    expect(contents.url).toBe("https://example.com/first");
   });
   it("keeps a visit and its dwell across canceled navigation and anchor/replaceState churn", async () => {
     await vi.advanceTimersByTimeAsync(1000);

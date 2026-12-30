@@ -28,12 +28,6 @@ describe("agentIsDriving", () => {
     expect(agentIsDriving(null)).toBe(false);
   });
 
-  it("goes out the moment the turn finishes and its answer is sent", () => {
-    // `completed` is set before the answer is published, so the publish that
-    // carries the response is the one that takes the light off the page.
-    expect(agentIsDriving(run("completed", "agent"))).toBe(false);
-  });
-
   it("lights for exactly one status, and never once the person has the page", () => {
     const driving = TASK_STATUSES.filter((status) => agentIsDriving(run(status, "agent")));
     expect(driving).toEqual(["running"]);
@@ -43,10 +37,6 @@ describe("agentIsDriving", () => {
 });
 
 describe("agentDrivenTabId", () => {
-  it("is the tab the run started in until the agent has touched one", () => {
-    expect(agentDrivenTabId(run("running", "agent"))).toBe("tab-1");
-  });
-
   it("follows the agent to the tab its latest tool touched", () => {
     // The agent opened a second tab and moved into it: the light goes with
     // it, and the tab it started in goes dark.

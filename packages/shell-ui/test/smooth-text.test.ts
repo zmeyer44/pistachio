@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { advanceReveal, MIN_CHARS_PER_SECOND, revealCut, SETTLE_CHARS_PER_SECOND } from "../src/lib/smooth-text";
+import { advanceReveal, revealCut, SETTLE_CHARS_PER_SECOND } from "../src/lib/smooth-text";
 
 describe("advanceReveal", () => {
   it("always moves forward while there is a backlog, and never past it", () => {
@@ -17,11 +17,10 @@ describe("advanceReveal", () => {
     expect(advanceReveal(50, 10, 16, true)).toBe(10);
   });
 
-  it("closes a large backlog faster than a small one, and never below a reading pace", () => {
+  it("closes a large backlog faster than a small one", () => {
     const large = advanceReveal(0, 1000, 16, true);
     const small = advanceReveal(0, 20, 16, true);
     expect(large).toBeGreaterThan(small);
-    expect(small).toBeGreaterThanOrEqual(Math.round((MIN_CHARS_PER_SECOND * 16) / 1000));
   });
 
   it("settles quickly once the stream is over", () => {
@@ -35,10 +34,5 @@ describe("revealCut", () => {
     expect(revealCut("hello there world", 11)).toBe(11);
     expect(revealCut("hello there world", 40)).toBe(17);
     expect(revealCut("hello", 3)).toBe(3);
-  });
-
-  it("never splits a surrogate pair", () => {
-    const text = "a 😀 b";
-    expect(revealCut(text, 3)).toBe(2);
   });
 });

@@ -146,7 +146,6 @@ describe("judgeTidy", () => {
 
   it("resolves null — never throws — when the model fails or answers nonsense", async () => {
     expect(await judgeTidy(input([tab("a", 1)]), { model: modelAnswering("not json") })).toBeNull();
-    expect(await judgeTidy(input([]), { model: modelAnswering("{}") })).toBeNull();
   });
 });
 

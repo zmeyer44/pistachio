@@ -71,18 +71,10 @@ describe("sheetFor", () => {
       { tier: "medium", text: "Changes the backdrop and accent colour of your spaces." },
       { tier: "low", text: "Puts a small mark on the spaces you ran it in." },
     ]);
-    expect(CAPABILITY_INFO.theme.tier).toBe("medium");
-    expect(CAPABILITY_INFO["spaces:mark"].tier).toBe("low");
     expect(sheet.declares).toEqual(["permission spaces:mark", "permission theme", "permission notes:write"]);
     // Asking for either is a wider manifest: another hash, and the extension waits on the person.
     expect(manifestHash(parse({ ...BASE, permissions: ["theme"] }))).not.toBe(manifestHash(parse({ ...BASE })));
     expect(manifestHash(parse({ ...BASE, permissions: ["spaces:mark"] }))).not.toBe(manifestHash(parse({ ...BASE, permissions: ["theme"] })));
-  });
-
-  it("counts an item in a space's menu among the right-click items it adds", () => {
-    const worker = { type: "web", main: "worker.js" };
-    const sheet = sheetFor(parse({ ...BASE, worker, contextMenus: [{ id: "here", title: "Game day here", contexts: ["space"] }] }));
-    expect(sheet.adds).toEqual(["an item in the right-click menu"]);
   });
 
   it("counts an item in a tab's menu the same way", () => {

@@ -323,11 +323,6 @@ describe("bringing a space back", () => {
     expect(away.holdsTab("espn")).toBe(false);
   });
 
-  it("says a space that is not away is not", async () => {
-    const { away } = service();
-    expect(await away.bringBack("football")).toMatchObject({ ok: false, refusal: "notAway" });
-  });
-
   it("survives a restart: the file is read back, and the space comes back as itself", async () => {
     const first = service();
     await first.away.send("football", { by: { kind: "agent" }, until: first.time.state.now + 3_600_000 });

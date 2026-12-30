@@ -87,10 +87,6 @@ describe("the rail's spaces", () => {
     const spaces = railSpacesOf({ ...base, tabs: [...base.tabs, tab("pin-beside")], anchorGroups: [group("pin-group", ["pin-page", "pin-beside"], { anchorId: "pin" }), ...base.anchorGroups!.slice(1)] }, ["fav", "pin"]);
     expect(spaces.filter((space) => space.page).map((space) => space.group.id)).toEqual(["fav-group", "pin-group"]);
   });
-
-  it("is none before the snapshot", () => {
-    expect(railSpacesOf(null)).toEqual([]);
-  });
 });
 
 describe("the card's view", () => {

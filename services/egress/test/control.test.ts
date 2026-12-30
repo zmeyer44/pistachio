@@ -232,9 +232,7 @@ describe("control plane", () => {
     const client = new ControlClient({ baseUrl: control.url, token: control.token });
     const echo = await startEcho();
     cleanup.push(() => echo.close());
-    const gw = await startGateway({ extraPorts: [echo.port], throttle: null });
-    cleanup.push(() => gw.close());
-    const limits = new LimitsPoller({ control: client, tunnels: gw.tunnels });
+    const limits = new LimitsPoller({ control: client });
     const target = `127.0.0.1:${echo.port}`;
 
     // The server consults a throttle source; wire this one in through the harness.
@@ -264,7 +262,6 @@ describe("control plane", () => {
 
     expect(parseLimits({ throttled: true })).toEqual({ throttled: true });
     expect(parseLimits({ throttled: "yes" })).toBeNull();
-    expect(gw.tunnels.size).toBe(0);
   });
 
   it("polls candidates with bounded concurrency, not one user at a time", async () => {

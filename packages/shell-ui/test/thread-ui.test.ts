@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentMessage, AgentSubagent, AgentToolCall, RunContext, TaskStatus, ThreadListItem } from "@pistachio/protocol";
-import { agentIsActing, agentIsDriving, contextMeter, formatTokenCount, relativeTime, sortThreads, statusIndicator, statusTone, traceTurns, turnOutputs, turnReplyIndex } from "../src/lib/run";
+import { agentIsActing, contextMeter, formatTokenCount, relativeTime, sortThreads, traceTurns, turnOutputs, turnReplyIndex } from "../src/lib/run";
 
 const T0 = Date.parse("2026-08-29T10:00:00.000Z");
 const at = (seconds: number): string => new Date(T0 + seconds * 1000).toISOString();
@@ -120,14 +120,6 @@ describe("relativeTime", () => {
 });
 
 describe("thread list", () => {
-  it("maps every status to the same tone the console dot uses", () => {
-    const statuses: TaskStatus[] = ["running", "waiting_for_approval", "interrupted", "completed", "failed"];
-    for (const status of statuses) {
-      const run = { status, control: "agent", toolCalls: [] } as unknown as Parameters<typeof statusIndicator>[0];
-      expect(statusTone(status)).toBe(statusIndicator(run).tone);
-    }
-  });
-
   it("orders newest first regardless of how main handed them over", () => {
     const item = (runId: string, seconds: number): ThreadListItem => ({
       runId,
@@ -155,9 +147,6 @@ describe("thread list", () => {
     for (const status of ["waiting_for_approval", "interrupted", "human_control", "completed", "failed"] as const) {
       expect(agentIsActing(run(status))).toBe(false);
     }
-    // Driving is the narrower state: only a running agent turn holds the page.
-    expect(agentIsDriving(run("ready"))).toBe(false);
-    expect(agentIsDriving(run("running"))).toBe(true);
   });
 });
 

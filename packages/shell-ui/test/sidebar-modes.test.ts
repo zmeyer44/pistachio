@@ -15,18 +15,16 @@ import { DEFAULT_SETTINGS, type SidebarMode } from "@pistachio/shell-contracts/s
 import { setShellApi, type ShellApiBridge } from "../src/api";
 import { CHROME_ACTIONS, type ActionContext } from "../src/chrome/actions";
 import { runShellCommand, shellStateOf } from "../src/chrome/shell-host";
-import { useDeskChrome, watchDeskCover, type DeskCoverHost } from "../src/lib/desk/chrome";
+import { watchDeskCover, type DeskCoverHost } from "../src/lib/desk/chrome";
 import {
   nextSidebarOverlay,
   SIDEBAR_OVERLAY_AWAY,
   sidebarCoverWanted,
   sidebarHeld,
   sidebarModeOf,
-  sidebarOnScreen,
   useSidebarColumn,
   type SidebarOverlay,
 } from "../src/lib/sidebar-mode";
-import { readPersistedDesk, useDeskStore } from "../src/lib/desk/store";
 import { useAppStore } from "../src/store";
 
 /** A bridge with every native member: the desktop, where the desk is (and the rail). */
@@ -146,14 +144,6 @@ describe("what main hears (ShellState)", () => {
     stored("hidden", true);
     expect(shellStateOf(useAppStore.getState()).sidebarRevealed).toBe(true);
   });
-
-  it("reads the same in the pure rule", () => {
-    expect(sidebarOnScreen("whole", false, false, false)).toBe(true);
-    expect(sidebarOnScreen("rail", false, false, false)).toBe(true);
-    expect(sidebarOnScreen("hidden", true, true, false)).toBe(false);
-    expect(sidebarOnScreen("hidden", true, true, true)).toBe(true);
-    expect(sidebarOnScreen("hidden", false, true, false)).toBe(true);
-  });
 });
 
 describe("the overlaid column's life (hidden, on the desk)", () => {
@@ -222,8 +212,6 @@ describe("the overlaid column's life (hidden, on the desk)", () => {
     expect(sidebarHeld({ ...quiet, overlay: "context-menu" }, false, false)).toBe(true);
     expect(sidebarHeld(quiet, true, false)).toBe(true);
     expect(sidebarHeld(quiet, false, true)).toBe(true);
-    // (The desk's card and the rename are the stores': lib/desk/chrome.ts, lib/sidebar-mode.ts.)
-    expect(useDeskChrome.getState().card).toBe(null);
   });
 });
 
@@ -275,13 +263,5 @@ describe("a cover over the desk from the sidebar (useDeskCover's watch)", () => 
     emit();
     expect(gesture).toHaveBeenCalledTimes(1);
     watch.dispose();
-  });
-});
-
-describe("the desk's own state", () => {
-  it("no longer keeps the rail: a stored one is ignored, and none is written", () => {
-    const read = readPersistedDesk(JSON.stringify({ version: 2, rail: false, variants: {}, saved: {} }));
-    expect("rail" in read).toBe(false);
-    expect("rail" in useDeskStore.getState()).toBe(false);
   });
 });

@@ -285,6 +285,8 @@ test("the nub's menu out, the page under it stays live: a drag on it is the page
     const heard = (): Promise<string[]> => page.evaluate(() => (window as unknown as { __heard: string[] }).__heard);
 
     // The page fills the desk, live, so the idle nub over it is the notch view: pressed there, its menu comes out.
+    // (Up once its page has drawn the nub, a moment after the page under it is: main's notchDrawn.)
+    await expect.poll(() => notchBounds(app)).not.toBeNull();
     const idle = await notchBounds(app);
     expect(idle).not.toBeNull();
     await pressNotch(app, { x: idle!.width - 21, y: idle!.height - 21 });

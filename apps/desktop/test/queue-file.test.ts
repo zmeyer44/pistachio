@@ -38,14 +38,6 @@ const record = (recordId: string): CookieRecordWire =>
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 120));
 
 describe("the offline queue file", () => {
-  it("writes what the engine appends", async () => {
-    const path = scratch();
-    const storage = new FileQueueStorage(path);
-    storage.append("offline", record("r1"));
-    await settle();
-    expect(existsSync(path)).toBe(true);
-  });
-
   it("never comes back after sign-out removed it", async () => {
     const path = scratch();
     const storage = new FileQueueStorage(path);

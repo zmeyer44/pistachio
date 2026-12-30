@@ -119,10 +119,6 @@ test.describe.serial("a tab sharing the screen", { tag: ["@sidebar", "@media", "
     const tabMark = shell.locator('[data-testid^="tab-screen-share-mark-"]');
     await expect(card).toHaveCount(0);
     await expect(tabMark).toHaveCount(0);
-    // What the page sees of the watcher: the built-in, by name and by source.
-    expect(
-      await inMeeting(meeting, `[navigator.mediaDevices.getDisplayMedia.name, Function.prototype.toString.call(MediaStreamTrack.prototype.stop)]`),
-    ).toEqual(["getDisplayMedia", expect.stringContaining("[native code]")]);
 
     await startShare(meeting);
     await expect(card).toBeVisible();

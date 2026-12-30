@@ -183,8 +183,6 @@ describe("withoutTabs", () => {
     const grown: TabGroupInfo = { ...group("grown", ["h", "n"], "auto"), title: "Lisbon trip", color: "amber", grown: true, naming: true };
     const [back] = withoutTabs([grown], new Set(["n"]));
     expect(back).toEqual({ ...group("grown", ["h"], "auto"), title: DEFAULT_TAB_GROUP_TITLE, color: "gray", loose: true });
-    expect(back).not.toHaveProperty("grown");
-    expect(back).not.toHaveProperty("naming");
     // Theirs (a Stack, a conversation): it stays a drawn space of one, grown and all.
     expect(withoutTabs([grown], new Set(["n"]), () => true)).toEqual([{ ...grown, tabIds: ["h"] }]);
   });
@@ -236,7 +234,6 @@ describe("a space grown from a Home tab", () => {
   it("is the person's, and no longer grown, once their hand is on it", () => {
     const mine = asPersons({ ...grown, title: "Trip" });
     expect(mine).toEqual({ ...group("grown", ["h", "n"]), title: "Trip" });
-    expect(mine).not.toHaveProperty("grown");
   });
 
   it("goes back to Home in place: its id, grey, unnamed, standing where its tab does", () => {

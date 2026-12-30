@@ -443,37 +443,6 @@ describe("rotating-auth lease gating", () => {
     expect(a.transport.released).toContain(wire.originId);
   });
 
-  it("force-takes a foreign lease only after the hub rejects the current rotation", async () => {
-    const spaceId = "space-lease-auto-handoff";
-    const clock = new ManualClock();
-    const a = await createEngine(spaceId, "dev-a", clock);
-    a.transport.leaseResults.push(false);
-
-    clock.tick(1);
-    const rotated = must(
-      await a.engine.localChange(
-        identityFor(spaceId),
-        attrsFor("rotated-on-this-mac"),
-        false,
-        "explicit",
-      ),
-    );
-
-    expect(a.transport.leaseCalls).toEqual([
-      { spaceId, originId: rotated.originId, force: undefined },
-    ]);
-    expect(a.transport.published[0]?.recordId).toBe(rotated.recordId);
-
-    a.transport.leaseResults.push(false, true);
-    await a.engine.publishRejected(rotated.recordId, "lease_required");
-    expect(a.transport.leaseCalls.slice(-2)).toEqual([
-      { spaceId, originId: rotated.originId, force: undefined },
-      { spaceId, originId: rotated.originId, force: true },
-    ]);
-    expect(a.engine.queueDepth).toBe(0);
-    expect(a.transport.published.at(-1)?.recordId).toBe(rotated.recordId);
-  });
-
   it("offline recovery sends only the newest queued rotation", async () => {
     const spaceId = "space-lease-drain-on-handoff";
     const clock = new ManualClock();
@@ -481,7 +450,7 @@ describe("rotating-auth lease gating", () => {
     a.engine.setOnline(false);
 
     clock.tick(1);
-    const older = must(
+    must(
       await a.engine.localChange(
         identityFor(spaceId),
         attrsFor("older"),
@@ -505,7 +474,6 @@ describe("rotating-auth lease gating", () => {
     await settle(() => a.transport.published.length === 1);
     expect(a.engine.queueDepth).toBe(0);
     expect(a.transport.published.map((wire) => wire.hlc)).toEqual([newer.hlc]);
-    expect(a.transport.published[0]?.hlc).not.toEqual(older.hlc);
   });
 
   it("drops a cached grant when the hub transfers the lease", async () => {

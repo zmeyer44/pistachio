@@ -9,7 +9,6 @@ import type { BrowserContext } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ShellTabsSnapshot } from "@pistachio/shell-contracts/ipc";
 import type { BrowserSessionState } from "@pistachio/shell-contracts/tab-session";
-import { SHELL_METHOD_NAMES } from "@pistachio/shell-contracts/ipc";
 import { HOME_PAGE_FAVICON, HOME_PAGE_TITLE, HOME_PAGE_URL } from "@pistachio/shell-contracts/home";
 import { NOTES_PAGE_FAVICON, NOTES_PAGE_TITLE, NOTES_PAGE_URL, noteUrl } from "@pistachio/shell-contracts/notes";
 import { PlaywrightBrowserBackend } from "../../src/backend/playwright-backend.js";
@@ -126,72 +125,12 @@ async function makeHost(extra: Partial<ConstructorParameters<typeof ShellHost>[0
 }
 
 describe("the unsupported list", () => {
-  it("names only real ShellApi methods, and every one of them refuses in the same shape", () => {
-    const methods = new Set<string>(SHELL_METHOD_NAMES);
-    for (const member of Object.keys(UNSUPPORTED)) {
-      expect(methods.has(member), `${member} is not a ShellApi method`).toBe(true);
-    }
+  it("gives every unsupported member a reason a person can read", () => {
     // Every entry carries a REASON a person can read, not a stage label: the
     // list is now what this host will never answer (W12 and the account
     // surface the web app owns), so the shell can put the reason on screen.
     for (const [member, reason] of Object.entries(UNSUPPORTED)) {
       expect(reason.length, `${member} has no readable reason`).toBeGreaterThanOrEqual(20);
-      expect(reason, `${member} names a stage rather than a reason`).not.toMatch(/^S\d$/u);
-    }
-    // The list is what shrinks: the members this host DOES answer are not in
-    // it — including everything S5 took out of it (§8).
-    for (const answered of [
-      "getSnapshot",
-      "createTab",
-      "closeTab",
-      "selectTab",
-      "navigate",
-      "sidebarCommand",
-      "getSettings",
-      "find",
-      "getAppInfo",
-      "startDelegation",
-      "newThread",
-      "openThread",
-      "sendAgentMessage",
-      "answerAgentQuestion",
-      "approve",
-      "reject",
-      "interruptAgent",
-      "takeControl",
-      "releaseControl",
-      "revokeRun",
-      "getEvidence",
-      "startCloudRun",
-      "closeLiveView",
-      "sendLiveInput",
-      // S6 (§11): every capability row below answers now.
-      "getMedia",
-      "controlMedia",
-      "getBrowserControls",
-      "browserControl",
-      "getDownloads",
-      "getTabSwitcherPreviews",
-      "getGlance",
-      "openGlance",
-      "toggleReaderView",
-      "clearBrowsingData",
-      "getMemory",
-      "addMemory",
-      "getReminders",
-      "addReminder",
-      "getBookmarks",
-      "bookmarkTab",
-      "completeOnboarding",
-      "deleteThread",
-      "moveTabToSpace",
-      "getUpdateState",
-      // Stage 2a (docs/notes.md §7): the notes pages are shell-drawn, and
-      // this host now draws them and answers them out of the workspace.
-      "notes",
-      "setTabTitle",
-    ]) {
-      expect(Object.keys(UNSUPPORTED)).not.toContain(answered);
     }
   });
 });

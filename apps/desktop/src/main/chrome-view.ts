@@ -148,6 +148,8 @@ export class ChromeOverlayView {
   #slot: ContentBounds | null = null;
   #shown = false;
   #veiled = false;
+  /** Shown, but its page has nothing to show yet (`setWaiting`). */
+  #waiting = false;
   readonly #placed: () => void;
   readonly #adopted: () => void;
   readonly #recovered: (views: readonly ChromeOverlayView[], keyboard: ChromeOverlayView | null) => void;
@@ -333,6 +335,22 @@ export class ChromeOverlayView {
     if (veiled === this.#veiled) return;
     this.#veiled = veiled;
     this.#apply();
+  }
+
+  /**
+   * Keep the view off the screen though it is shown, while its page has nothing to show yet: an empty view over a
+   * page is a box that takes the presses there. Its place among the window's views is not this's to change — it is
+   * raised as it would be (`stands`), so what comes up after it lies over it as it would have.
+   */
+  setWaiting(waiting: boolean): void {
+    if (waiting === this.#waiting) return;
+    this.#waiting = waiting;
+    this.#apply();
+  }
+
+  /** Whether the view is, or but for its page having nothing to show yet would be, on screen. */
+  get stands(): boolean {
+    return this.#view !== null && this.bounds() !== null && this.#shown && !this.#veiled;
   }
 
   destroy(): void {
@@ -566,7 +584,7 @@ export class ChromeOverlayView {
     if (view === null) return;
     const bounds = this.bounds();
     if (bounds !== null) view.setBounds(bounds);
-    view.setVisible(bounds !== null && this.#shown && !this.#veiled);
+    view.setVisible(bounds !== null && this.#shown && !this.#veiled && !this.#waiting);
     this.#placed();
   }
 }

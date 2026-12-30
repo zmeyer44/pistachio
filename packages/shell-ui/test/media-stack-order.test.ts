@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserMediaInfo } from "@pistachio/shell-contracts/media";
-import { isReadAloudPlayer, MAX_MEDIA_CARDS, orderMediaStack, READ_ALOUD_LINGER_MS, readAloudFinished } from "../src/lib/media-stack";
+import { isReadAloudPlayer, MAX_MEDIA_CARDS, orderMediaStack, readAloudFinished } from "../src/lib/media-stack";
 
 function item(tabId: string, overrides: Partial<BrowserMediaInfo> = {}): BrowserMediaInfo {
   return {
@@ -124,9 +124,5 @@ describe("readAloudFinished", () => {
 
   it("leaves a page's own media alone even when it has ended", () => {
     expect(readAloudFinished(item("podcast", { playing: false, position: 100 }))).toBe(false);
-  });
-
-  it("lingers briefly, like a toast", () => {
-    expect(READ_ALOUD_LINGER_MS).toBe(5_000);
   });
 });

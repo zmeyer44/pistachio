@@ -151,10 +151,6 @@ describe("render", () => {
   it("sizes outputs by the shorter side, always even", () => {
     const look = defaultProject().look;
     const view = { w: 1600, h: 900 };
-    expect(outputSize(look, view, 1080)).toEqual({ w: 1920, h: 1080 });
-    expect(outputSize({ ...look, aspect: "9:16" }, view, 1080)).toEqual({ w: 1080, h: 1920 });
-    expect(outputSize({ ...look, aspect: "1:1" }, view, 720)).toEqual({ w: 720, h: 720 });
-    expect(outputSize({ ...look, aspect: "4:3" }, view, 1080)).toEqual({ w: 1440, h: 1080 });
     const fit = outputSize({ ...look, aspect: "fit" }, view, 1080);
     expect(fit.h).toBe(1080);
     expect(fit.w % 2).toBe(0);

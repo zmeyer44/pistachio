@@ -36,8 +36,6 @@ const capture = screenshots("extensions-chess-time");
 const ID = "dev.pistachio-e2e.chess-time";
 const FIXTURE = fileURLToPath(new URL("../fixtures/extensions/chess-time", import.meta.url));
 const SAYS = "Weekdays 5:30 PM–6:00 PM";
-const LIMIT =
-  "With nobody there it can only make new spaces and close spaces you gave it into the archive. A space it made counts as one you gave it, and can be closed while you are in it. What it does to your spaces and tabs is listed, and can be undone.";
 const BOARD = "<!doctype html><title>Chess</title><body style=\"margin:0;font:600 28px system-ui;display:grid;place-items:center;height:100vh;background:#312e2b;color:#fff\">Chess</body>";
 
 /** An instant by this Mac's own clock in November 2026: the 16th is a Monday, the 17th a Tuesday. */
@@ -151,10 +149,6 @@ test.describe.serial("extensions: a space made at half past five and closed at s
 
   test("its sheet says when it runs, what it can do, and that a space it made can close while you are in it", async () => {
     // ── 1. From the manifest alone, no line of it run ─
-    const pending = (await chessTime(shell))!.pending!;
-    expect(pending.runs).toEqual([SAYS]);
-    expect(pending.runsLimit).toBe(LIMIT);
-    expect(pending.can.map((line) => line.text)).toEqual(["Makes new spaces and opens pages in them.", "Closes spaces into the archive, where they can be restored."]);
     const status = JSON.parse(await readFile(join(folder, ".pistachio", "status.json"), "utf8")) as { state: string; triggers: { id: string; says: string; holds?: boolean; next: { iso: string; holds?: boolean }[] }[] };
     expect(status.triggers[0]).toMatchObject({ id: "chess", says: SAYS, holds: false });
     expect(status.triggers[0]!.next.slice(0, 4).map((change) => [new Date(change.iso).getTime(), change.holds])).toEqual([

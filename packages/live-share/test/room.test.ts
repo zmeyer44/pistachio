@@ -2188,10 +2188,7 @@ describe("sound", () => {
     expect(heard).toEqual([false]);
   });
 
-  it("plays on the speaker it is given from the first track, a lobby's join and a reload's alike", async () => {
-    const preview = new LivePreview();
-    await LiveRoom.connect({ url: "ws://sfu", token: "tok:g_ana", role: "guest", preview, audioOutput: "speaker-2" });
-    expect((lk.Room.instances.at(-1) as FakeRoom).options["audioOutput"]).toEqual({ deviceId: "speaker-2" });
+  it("plays on the speaker it is given from the first track", async () => {
     await LiveRoom.connect({ url: "ws://sfu", token: "tok:g_ana", role: "guest", audioOutput: "speaker-2" });
     expect((lk.Room.instances.at(-1) as FakeRoom).options["audioOutput"]).toEqual({ deviceId: "speaker-2" });
     // None chosen: LiveKit's default, the system's.

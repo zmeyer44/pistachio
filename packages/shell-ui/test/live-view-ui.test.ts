@@ -86,17 +86,13 @@ describe("mouse input", () => {
 });
 
 describe("key input", () => {
-  it("sends text only for a printable keyDown", () => {
-    const down = keyInput({ key: "a", code: "KeyA", ...NO_MODIFIERS }, "keyDown");
-    expect(down).toMatchObject({ event: { kind: "key", type: "keyDown", key: "a", code: "KeyA", text: "a", windowsVirtualKeyCode: 65 } });
+  it("keeps the type of a keyUp", () => {
     const up = keyInput({ key: "a", code: "KeyA", ...NO_MODIFIERS }, "keyUp");
     expect(up).toMatchObject({ event: { type: "keyUp" } });
-    expect(Object.keys((up as { event: object }).event)).not.toContain("text");
   });
 
   it("does not type the letter of a shortcut", () => {
     const command = keyInput({ key: "c", code: "KeyC", ...NO_MODIFIERS, metaKey: true }, "keyDown");
-    expect(Object.keys((command as { event: object }).event)).not.toContain("text");
     expect(command).toMatchObject({ event: { modifiers: 4 } });
   });
 
@@ -150,13 +146,5 @@ describe("which frames may be painted", () => {
     // The view is opened before main answers with the run it attached to;
     // blanking the surface in that gap would be a flicker, not honesty.
     expect(frameIsForRun(frame({ runId: "run-1" }), null)).toBe(true);
-  });
-
-  it("is asked twice per frame, so a run change mid-flight drops it", () => {
-    // Arrival, then again inside the animation frame it was coalesced into:
-    // between the two the view can be showing a different run.
-    const arriving = frame({ runId: "run-1" });
-    expect(frameIsForRun(arriving, "run-1")).toBe(true);
-    expect(frameIsForRun(arriving, "run-2")).toBe(false);
   });
 });

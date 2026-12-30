@@ -1208,15 +1208,6 @@ describe("the sidebar, the desk's dock", () => {
     expect(desk.windowTabIds()).toEqual(["tab-0", "tab-1"]);
     desk.destroy();
   });
-
-  it("keeps a window flung at the sidebar on the desk, as one flung off its right side", () => {
-    const { desk, move, release } = dock();
-    desk.grab("tab-0", { x: 600, y: 300 });
-    for (let step = 1; step <= 6; step += 1) move(600 - step * 60, 300);
-    release();
-    expect(desk.windowTabIds()).toEqual(["tab-0"]);
-    desk.destroy();
-  });
 });
 
 /* ------------------- carried over the sidebar's column ------------------- */

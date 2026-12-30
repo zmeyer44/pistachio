@@ -7,24 +7,8 @@ import type { WebContentsView } from "electron";
 import { IPC } from "@pistachio/shell-contracts/ipc";
 import { shellPage } from "./windows";
 import { captureEnabled, launchApp } from "./app";
+import { closeApp } from "./chrome-harness";
 import { captureShell as captureWindow, captureView, openAlone } from "./pages-harness";
-
-/**
- * Quit, and if Electron's shutdown stalls (it occasionally does while a
- * home-page load is being aborted), kill the process rather than let the
- * worker's teardown time out and leave a stray Electron for the next spec.
- */
-async function closeApp(app: ElectronApplication): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const killAfter = new Promise<void>((done) => {
-    timer = setTimeout(() => {
-      app.process().kill("SIGKILL");
-      done();
-    }, 10_000);
-  });
-  await Promise.race([app.close(), killAfter]);
-  if (timer !== undefined) clearTimeout(timer);
-}
 
 function captureShell(
   app: ElectronApplication,

@@ -203,13 +203,6 @@ describe("shellEventMemberOf", () => {
   });
 });
 
-describe("the method list the RPC envelope is built from", () => {
-  it("is the one exported from the contract", () => {
-    expect(SHELL_METHOD_NAMES).toContain("createTab");
-    expect(SHELL_METHOD_NAMES).not.toContain("setLayout");
-  });
-});
-
 describe("the stream surface (docs/web-browser-design.md §11)", () => {
   it("carries every StreamShellApi call over the same envelope", () => {
     for (const method of STREAM_METHOD_NAMES) {

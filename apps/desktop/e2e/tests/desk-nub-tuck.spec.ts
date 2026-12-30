@@ -119,6 +119,8 @@ test("⌥Space tucks the nub into the corner — its view goes and the page's co
 
     // The page fills the desk, live, so the nub over it is the notch view — on top in the desk's corner, where the page
     // reaches too: a press there would be the view's.
+    // (Up once its page has drawn the nub, a moment after the page under it is: main's notchDrawn.)
+    await expect.poll(() => notchBounds(app)).not.toBeNull();
     const idle = await notchBounds(app);
     expect(idle).not.toBeNull();
     const corner = { x: idle!.x + idle!.width - 18, y: idle!.y + idle!.height - 18 };

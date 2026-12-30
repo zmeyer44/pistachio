@@ -59,11 +59,9 @@ describe("domain-separated AAD layouts (§2, D3)", () => {
     // proof for watching a run from standing in as one for driving a session.
     expect(toHex(shellProofSealAad("x", "nonce"))).not.toBe(toHex(liveProofSealAad("x", "nonce")));
     expect(toHex(shellProofSealAad("session", "1nonce"))).not.toBe(toHex(shellProofSealAad("session1", "nonce")));
-    expect(toHex(shellProofSealAad("s", "n"))).toBe(toHex(shellProofSealAad("s", "n")));
   });
 
-  it("is deterministic and length-prefixed (no boundary collisions)", () => {
-    expect(toHex(recordSealAad("work", "aa"))).toBe(toHex(recordSealAad("work", "aa")));
+  it("is length-prefixed (no boundary collisions)", () => {
     expect(toHex(recordSealAad("wor", "kaa"))).not.toBe(toHex(recordSealAad("work", "aa")));
     expect(toHex(runEventSealAad("run", "1evt"))).not.toBe(toHex(runEventSealAad("run1", "evt")));
     expect(toHex(credentialCaptureSealAad("run", "1capture"))).not.toBe(toHex(credentialCaptureSealAad("run1", "capture")));

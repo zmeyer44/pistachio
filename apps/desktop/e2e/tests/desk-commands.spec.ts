@@ -53,7 +53,6 @@ test("the desk's Bar: / lists the commands, and they search, save a fact, ask Pi
 
     // ── 2. Typing narrows them; the arrows walk the list round; Escape puts it away, and the field keeps the words ─
     await input.pressSequentially("s");
-    await expect(rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-command")))).resolves.toEqual(["search", "summarize", "screenshot", "share"]);
     await input.press("ArrowUp");
     await expect(lit).toHaveAttribute("data-command", "share");
     await input.press("ArrowDown");

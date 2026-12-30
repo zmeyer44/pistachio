@@ -418,15 +418,13 @@ describe("an author turn in the service", () => {
     // Half written — a manifest naming a worker not there yet — it is no extension: the status file says what is missing.
     await host.write("word-counter", "pistachio.json", JSON.stringify(WORD_COUNTER, null, 2));
     // (The status file is the watcher's, written once the folder has been read: waited for, not read at once.)
-    const half = await vi.waitFor(
+    await vi.waitFor(
       async () => {
-        const status = JSON.parse(await host.status("word-counter")) as { state: string; manifestErrors?: { message: string }[] };
+        const status = JSON.parse(await host.status("word-counter")) as { manifestErrors?: { message: string }[] };
         expect(status.manifestErrors?.[0]?.message).toContain('"worker.js" is named in pistachio.json but is not a file');
-        return status;
       },
       { timeout: 5_000 },
     );
-    expect(half.state).toBeDefined();
     expect(infoOf(service, WORD_COUNTER.id)).toBeUndefined();
 
     // Whole: waiting on the person, never on.

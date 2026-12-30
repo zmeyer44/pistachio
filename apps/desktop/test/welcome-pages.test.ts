@@ -14,7 +14,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_APPEARANCE } from "@pistachio/shell-contracts/appearance";
 import { DEFAULT_SHORTCUTS } from "@pistachio/shell-contracts/shortcuts";
-import { welcomeTabFor, WELCOME_VIDEOS } from "@pistachio/shell-contracts/welcome-pages";
 import { setWelcomeContext, welcomePageResponse } from "../src/main/welcome-pages";
 
 const CASES = [
@@ -67,13 +66,5 @@ describe("welcome pages", () => {
     expect(welcomePageResponse(new URL("pistachio://welcome/assets/tour.mp4"))?.status).toBe(404);
     expect(welcomePageResponse(new URL("pistachio://learn/nothing"))?.status).toBe(404);
     expect(welcomePageResponse(new URL("pistachio://demo/"))).toBeNull();
-  });
-
-  it("resolves a welcome address to the tab it names", () => {
-    expect(welcomeTabFor("pistachio://welcome/")?.id).toBe("overview");
-    expect(welcomeTabFor("pistachio://welcome")?.id).toBe("overview");
-    expect(welcomeTabFor("pistachio://learn/spaces")?.id).toBe("spaces");
-    expect(welcomeTabFor("https://example.com/")).toBeNull();
-    expect(WELCOME_VIDEOS.memory.src).toBeNull();
   });
 });

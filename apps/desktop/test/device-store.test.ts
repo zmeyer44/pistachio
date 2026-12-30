@@ -144,8 +144,9 @@ describe("DeviceStore", () => {
     store.setWorkspaceSecret(secret(4));
     store.setCloudDevicePin({ deviceId: "cloud-1", agreementPublicKey: toBase64(secret(3)) });
     store.setPendingWrappers([{ spaceId: "work", kind: "password", credentialId: "password", salt: "", wrapped: "x" }]);
+    const deviceId = store.deviceId;
     store.clearAccount();
-    expect(store.deviceId).toBe(store.deviceId);
+    expect(store.deviceId).toBe(deviceId);
     expect(store.devicePublicKey()).toBe(publicKey);
     expect(store.enrollment().state).toBe("unenrolled");
     expect(store.enrollment().token).toBeNull();

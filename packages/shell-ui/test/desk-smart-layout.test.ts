@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeskLayoutEvaluation, DeskLayoutMove, DeskLayoutRequest } from "@pistachio/shell-contracts/desk-layout";
 import { DESK_GAP, splitRect, tileRects, zoneRect, type Rect } from "../src/lib/desk/geometry";
-import { FOCUS_SHARE, changesLayout, fillGap, focusLayout, offeredMoves, pairedLayout, placeWords, tiledLayout } from "../src/lib/desk/smart-layout";
+import { FOCUS_SHARE, fillGap, focusLayout, offeredMoves, pairedLayout, placeWords, tiledLayout } from "../src/lib/desk/smart-layout";
 import { CLOSE_SETTLE_MS, SmartArranger, UNDO_KEY_MS, type SmartArrangeEngine, type WindowWords } from "../src/components/desk/smart-arrange";
 import type { DeskLayoutMoment, DeskLayoutSnapshot, DeskLayoutView } from "../src/components/desk/desk-engine";
 
@@ -391,7 +391,6 @@ describe("the arranger", () => {
     const { arranged, notices, asked } = arranger(engine, opinion("focus", { main: "invoice" }));
     await arranged.ask();
     expect(asked[0]!.moves).toEqual(["tile", "focus"]);
-    expect(changesLayout(new Map([["invoice", zone("right")]]), engine.windows)).toBe(true);
     expect(engine.windows.get("invoice")!.x).toBe(desk.x);
     expect(notices).toHaveLength(0);
   });

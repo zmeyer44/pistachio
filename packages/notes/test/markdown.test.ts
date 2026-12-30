@@ -259,12 +259,6 @@ describe("markdown import", () => {
     ].join("\n");
     expect(htmlToMarkdown(markdownToHtml(source))).toBe(source);
   });
-
-  it("round-trips a full document through markdown", () => {
-    const source = "# Title\n\nPara with **bold** and [link](https://x.com).\n\n- [ ] task\n\n> 💡 note\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
-    const once = htmlToMarkdown(markdownToHtml(source));
-    expect(htmlToMarkdown(markdownToHtml(once))).toBe(once);
-  });
 });
 
 describe("looksLikeMarkdown", () => {

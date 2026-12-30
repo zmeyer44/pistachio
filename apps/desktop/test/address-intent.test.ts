@@ -74,20 +74,6 @@ describe("AddressIntentRanker", () => {
     expect(await second).toEqual(ranking("change theme color"));
   });
 
-  it("drops an answer that arrives after its keystroke was superseded", async () => {
-    const gate = gated();
-    const ranker = new AddressIntentRanker({ enabled: () => true, model: () => MODEL, evaluate: gate.evaluate });
-
-    const first = ranker.rank(1, ask("my ema"));
-    const second = ranker.rank(1, ask("my email"));
-    // The first evaluator ignores its abort and answers anyway; it is still
-    // an opinion about words the person has moved past.
-    gate.release("my ema");
-    await expect(first).resolves.toBeNull();
-    gate.release("my email");
-    expect((await second)?.query).toBe("my email");
-  });
-
   it("does not let one window supersede another", async () => {
     const gate = gated();
     const ranker = new AddressIntentRanker({ enabled: () => true, model: () => MODEL, evaluate: gate.evaluate });

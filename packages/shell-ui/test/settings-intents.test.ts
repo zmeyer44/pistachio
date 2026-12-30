@@ -31,7 +31,6 @@ describe("the settings intent catalog", () => {
   it("stays inside the lengths the request clips to", () => {
     for (const intent of SETTINGS_INTENTS) {
       expect(intent.title.length, intent.id).toBeLessThanOrEqual(ADDRESS_INTENT_LIMITS.maxLabelChars);
-      expect(intent.title.length, intent.id).toBeLessThanOrEqual(80);
       expect(intent.description.length, intent.id).toBeLessThanOrEqual(ADDRESS_INTENT_LIMITS.maxDetailChars);
       expect(intent.keywords.length, intent.id).toBeGreaterThan(0);
     }

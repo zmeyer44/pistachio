@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { AiPlanView, AiPlansSnapshot } from "@pistachio/shell-contracts/ai-plans";
 import type { CallbackOutcome } from "../src/main/ai-plans/callback";
-import { PISTACHIO_MODELS, portableHistory } from "../src/main/ai-plans/history";
+import { portableHistory } from "../src/main/ai-plans/history";
 import { pickPlanModel, readPlanModels } from "../src/main/ai-plans/model";
 import { PLAN_TOOL_NAMESPACE, PlanError, findPlanError, planFailure, planFetch, planRequestBody } from "../src/main/ai-plans/plan-request";
 import { AiPlanService, PAUSED_FOR_LIMIT, type PlanTurn } from "../src/main/ai-plans/service";
@@ -500,7 +500,6 @@ describe("what is kept", () => {
       { role: "tool", content: [{ type: "tool-result", toolCallId: "call_1", toolName: "tabs_list", output: { type: "json", value: [] } }] },
       { role: "assistant", content: "Done." },
     ]);
-    expect(PISTACHIO_MODELS).toBe("pistachio");
   });
 });
 

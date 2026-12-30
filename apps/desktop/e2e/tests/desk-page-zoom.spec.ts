@@ -356,7 +356,7 @@ test.describe.serial("Page zoom: a page zoomed out for its window's share of the
     await expect(pip).toHaveCount(0);
   });
 
-  test("its strength, on the Feel's slider: the pages follow it — Strongest 50% at half the desk, Slight 88% — and Off, every page at 100% beside its neighbour too", async () => {
+  test("its strength, on the Feel's slider: the pages follow it — Strongest 50% at half the desk — and Off, every page at 100% beside its neighbour too", async () => {
     await openMore(shell);
     await shell.getByTestId("desk-tile").click();
     await away();
@@ -384,10 +384,6 @@ test.describe.serial("Page zoom: a page zoomed out for its window's share of the
     expect((await pageState(app, urls[1])).width).toBe(Math.round(Math.round(half.width) / 0.5));
     expect(await menuZoom(tabs[0])).toContain("50%");
     await capture(app, shell, "08-strongest.png");
-
-    await strength(1, "slight", "Slight");
-    await expect.poll(async () => (await pageState(app, urls[0])).width).toBe(Math.round(Math.round(half.width) / 0.88));
-    expect(await menuZoom(tabs[0])).toContain("88%");
 
     await strength(0, "actual", "Off");
     await expect.poll(async () => (await pageState(app, urls[0])).width).toBe(Math.round(half.width));

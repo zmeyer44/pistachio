@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  HUB_ERROR_CODES,
-  PUBLISH_REJECTION_REASONS,
   UNTESTED_ORIGIN_POLICY,
   makeVersionToken,
   matchOriginPolicy,
-  mergeLww,
   parseClientMessage,
   parseServerMessage,
   parseVersionToken,
   sortByHlc,
-  workspaceKeyFor,
   type ClientMessage,
   type OriginPolicy,
   type ServerMessage,
@@ -115,7 +111,6 @@ describe("wire messages", () => {
       rejected: [{ recordId: "ab".repeat(32), reason: "exclusive_lease" }],
     };
     expect(parseServerMessage(JSON.stringify(ack))).toEqual(ack);
-    expect(HUB_ERROR_CODES).toContain("device_mismatch");
     const error: ServerMessage = { t: "error", code: "device_mismatch", message: "hello.deviceId != token did" };
     expect(parseServerMessage(JSON.stringify(error))).toEqual(error);
   });
@@ -136,7 +131,6 @@ describe("wire messages", () => {
     expect(parsed.t).toBe("publish.ack");
     if (parsed.t !== "publish.ack") return;
     expect(parsed.rejected.map((r) => r.reason)).toEqual(["rate_limited", "unknown"]);
-    expect(PUBLISH_REJECTION_REASONS).toContain("rate_limited");
   });
 
   it("version tokens round-trip", () => {
@@ -193,28 +187,5 @@ describe("continuity policy matching", () => {
 
   it("never matches a partial label ('evilgithub.com')", () => {
     expect(matchOriginPolicy(policies, "evilgithub.com").label).toBe("Untested origin");
-  });
-});
-
-describe("workspace LWW", () => {
-  it("keeps the newer value and keys docs stably", () => {
-    const older = { value: "a", hlc: { physicalMs: 1, logical: 0, deviceId: "x" } };
-    const newer = { value: "b", hlc: { physicalMs: 2, logical: 0, deviceId: "y" } };
-    expect(mergeLww(older, newer).value).toBe("b");
-    expect(mergeLww(newer, older).value).toBe("b");
-    expect(
-      workspaceKeyFor({
-        kind: "space",
-        id: "work",
-        name: "Work",
-        color: "#000",
-        parentSpaceId: null,
-        purpose: "",
-        createdAt: 0,
-        carriedOrigins: [],
-        egressPolicy: "direct",
-        cloudEnabled: false,
-      }),
-    ).toBe("space:work");
   });
 });

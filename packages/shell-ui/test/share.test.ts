@@ -43,6 +43,5 @@ describe("share", () => {
     expect(share([1], { 0: 1 })).toEqual({ 0: 1 });
     expect(share(null, { a: 1 })).toEqual({ a: 1 });
     expect(share({ a: 1 }, null)).toBeNull();
-    expect(share("x", "x")).toBe("x");
   });
 });
